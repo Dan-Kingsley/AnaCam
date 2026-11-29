@@ -77,7 +77,7 @@ jobs:
         run: |
           VERSION=${{ steps.version.outputs.version }}
           RUN_NUM=${{ github.run_number }}
-          TAG="v${VERSION}-anacam.${RUN_NUM}"
+          TAG="v${VERSION}-openpixel.${RUN_NUM}"
           echo "tag=$TAG" >> $GITHUB_OUTPUT
           echo "Release tag: $TAG"
 
@@ -96,16 +96,16 @@ jobs:
         run: |
           git config user.name "GitHub Actions Bot"
           git config user.email "actions@github.com"
-          git tag -a ${{ steps.tag.outputs.tag }} -m "AnaCam ${{ steps.tag.outputs.tag }}"
+          git tag -a ${{ steps.tag.outputs.tag }} -m "Open Pixel ${{ steps.tag.outputs.tag }}"
           git push origin ${{ steps.tag.outputs.tag }}
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
-          name: "AnaCam ${{ steps.tag.outputs.tag }}"
+          name: "Open Pixel ${{ steps.tag.outputs.tag }}"
           body: |
-            ## AnaCam ${{ steps.tag.outputs.tag }}
+            ## Open Pixel ${{ steps.tag.outputs.tag }}
 
             Based on OpenCamera ${{ steps.version.outputs.version }}
 

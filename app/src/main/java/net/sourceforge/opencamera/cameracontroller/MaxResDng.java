@@ -64,7 +64,7 @@ public class MaxResDng {
         }
         ifd.add(longs(279, strip_byte_counts));
         ifd.add(shorts(284, 1)); // chunky
-        ifd.add(ascii(305, "AnaCam"));
+        ifd.add(ascii(305, "Open Pixel"));
         SimpleDateFormat date_format = new SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US);
         date_format.setTimeZone(TimeZone.getDefault());
         ifd.add(ascii(306, date_format.format(new Date(job.created_ms))));

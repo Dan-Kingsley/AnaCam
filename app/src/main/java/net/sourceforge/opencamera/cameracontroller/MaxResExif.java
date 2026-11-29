@@ -26,7 +26,7 @@ public class MaxResExif {
         ifd0.add(ascii(271, job.make));
         ifd0.add(ascii(272, job.model));
         ifd0.add(shorts(274, job.orientation));
-        ifd0.add(ascii(305, "AnaCam"));
+        ifd0.add(ascii(305, "Open Pixel"));
         ifd0.add(ascii(306, date));
 
         List<Entry> exif = new ArrayList<>();
