@@ -1361,6 +1361,23 @@ public class DrawPreview {
             }
         }
 
+        if( camera_controller != null && show_iso_pref && !preview.isVideo() ) {
+            // the resolution a photo taken now would have
+            CameraController.Size picture_size = preview.getCurrentPictureSize();
+            if( picture_size != null ) {
+                double mp = picture_size.width * (double)picture_size.height / 1.0e6;
+                String mp_string = decimalFormat.format(mp) + "MP";
+                int height = applicationInterface.drawTextWithBackground(canvas, p, mp_string, Color.WHITE, Color.BLACK, location_x, location_y, MyApplicationInterface.Alignment.ALIGNMENT_TOP, ybounds_text, MyApplicationInterface.Shadow.SHADOW_OUTLINE);
+                height += gap_y;
+                if( device_ui_rotation == 90 ) {
+                    location_y -= height;
+                }
+                else {
+                    location_y += height;
+                }
+            }
+        }
+
         // Now draw additional info on the lower left corner if needed
         int y_offset = (int) (27 * scale_font + 0.5f);
         p.setTextSize(24 * scale_font + 0.5f); // convert dps to pixels
