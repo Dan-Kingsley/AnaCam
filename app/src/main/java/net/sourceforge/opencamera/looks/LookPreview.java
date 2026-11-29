@@ -16,7 +16,7 @@ public class LookPreview {
     private static final String TAG = "LookPreview";
 
     private static final String SHADER =
-            "uniform shader input;\n" +
+            "uniform shader src;\n" +
             "uniform shader lut;\n" +
             "uniform shader tone;\n" +
             "uniform float n;\n" +
@@ -28,7 +28,7 @@ public class LookPreview {
             "    return tone.eval(float2(floor(v * 255.0 + 0.5) + 0.5, 0.5)).r;\n" +
             "}\n" +
             "half4 main(float2 xy) {\n" +
-            "    half4 c = input.eval(xy);\n" +
+            "    half4 c = src.eval(xy);\n" +
             "    float3 v = clamp(float3(c.rgb), 0.0, 1.0);\n" +
             "    float3 t = float3(T(v.r), T(v.g), T(v.b));\n" +
             "    float s = n - 1.0;\n" +
@@ -115,6 +115,6 @@ public class LookPreview {
         shader.setInputShader("tone", new BitmapShader(tone_bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
         shader.setFloatUniform("n", (float)n);
         shader.setFloatUniform("intensity", look.intensity);
-        return RenderEffect.createRuntimeShaderEffect(shader, "input");
+        return RenderEffect.createRuntimeShaderEffect(shader, "src");
     }
 }
