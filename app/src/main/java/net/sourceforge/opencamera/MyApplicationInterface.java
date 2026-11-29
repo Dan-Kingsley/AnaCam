@@ -1917,6 +1917,20 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         return getPhotoMode() == PhotoMode.Standard;
     }
 
+    /** Once per camera/lens, returns true, so that when the maximum resolution is enabled, it's selected for every lens (not just
+     *  the one that was in use when the setting was changed); the user can then choose a different resolution for a lens.
+     */
+    @Override
+    public boolean useMaxResAsDefault() {
+        String key = PreferenceKeys.MaxResAppliedPreferenceKeyPrefix + PreferenceKeys.getResolutionPreferenceKey(cameraId, cameraIdSPhysical);
+        if( sharedPreferences.getBoolean(key, false) )
+            return false;
+        SharedPreferences.Editor editor = sharedPreferences.edit();
+        editor.putBoolean(key, true);
+        editor.apply();
+        return true;
+    }
+
     /** Whether to provide a JPEG at maximum resolution - i.e., unless in RAW only mode.
      */
     @Override

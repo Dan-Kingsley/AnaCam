@@ -145,6 +145,13 @@ public class PreferenceSubPhoto extends PreferenceSubScreen {
                     public boolean onPreferenceChange(Preference preference, Object newValue) {
                         if( MyDebug.LOG )
                             Log.d(TAG, "clicked max res: " + newValue);
+                        // forget which lenses have had the maximum resolution selected, so it's selected again for all of them
+                        SharedPreferences.Editor editor = sharedPreferences.edit();
+                        for(String key : sharedPreferences.getAll().keySet()) {
+                            if( key.startsWith(PreferenceKeys.MaxResAppliedPreferenceKeyPrefix) )
+                                editor.remove(key);
+                        }
+                        editor.apply();
                         if( Boolean.TRUE.equals(newValue) && max_res_width > 0 && max_res_height > 0 && getActivity() instanceof MainActivity ) {
                             // select the maximum resolution as the camera resolution, so that the user gets it straight away
                             // (they can still choose a lower one from "Camera resolution")

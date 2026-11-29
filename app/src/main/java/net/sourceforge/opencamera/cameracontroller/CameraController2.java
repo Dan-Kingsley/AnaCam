@@ -255,6 +255,7 @@ public class CameraController2 extends CameraController {
     private int max_res_remosaic_mode = MaxResRaw.REMOSAIC_AUTO;
     private boolean max_res_want_jpeg; // whether to develop a maximum resolution JPEG from the RAW
     private boolean max_res_want_dng; // whether to save the maximum resolution RAW as DNG
+    private CameraCharacteristics max_res_request_characteristics; // characteristics of the logical camera (which capture requests are sent to)
     private boolean max_res_raw_active; // whether imageReaderRaw is a maximum resolution reader (in which case we capture RAW only)
     private OnImageAvailableListener onImageAvailableListener;
     private OnRawImageAvailableListener onRawImageAvailableListener;
@@ -2191,7 +2192,7 @@ public class CameraController2 extends CameraController {
             want_raw = false; // just in case it got set to true somehow
         }
 
-        setupMaxResRaw(camera_features);
+        setupMaxResRaw(camera_features, logical_characteristics);
         if( camera_features.supports_max_res_raw ) {
             // offer the maximum resolution as a picture size; the camera can only provide RAW at this resolution, so photos taken at
             // this size are captured as maximum resolution RAW, with JPEG developed from that (see MaxResJpeg)
@@ -3853,7 +3854,80 @@ public class CameraController2 extends CameraController {
      *  doesn't report that capability, but does report the maximum resolution stream configuration map (8160x6144 RAW10
      *  for the main camera) and lists SENSOR_PIXEL_MODE as a supported request key.
      */
-    private void setupMaxResRaw(CameraFeatures camera_features) {
+    private static boolean hasPixelModeKey(CameraCharacteristics chars) {
+        if( chars == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S )
+            return false;
+        for(CaptureRequest.Key<?> key : chars.getAvailableCaptureRequestKeys()) {
+            if( CaptureRequest.SENSOR_PIXEL_MODE.getName().equals(key.getName()) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Asks the camera whether it supports a session with a preview stream and a maximum resolution RAW stream for the
+     *  selected physical camera (lens).
+     * @return Whether supported, or null if this can't be determined (in which case we should assume it's supported).
+     */
+    private Boolean isMaxResSessionSupported() {
+        if( Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || camera == null || max_res_raw_size == null )
+            return null;
+        SurfaceTexture preview_texture = null;
+        Surface preview_surface = null;
+        ImageReader raw_reader = null;
+        try {
+            preview_texture = new SurfaceTexture(0);
+            preview_texture.setDefaultBufferSize(1920, 1080);
+            preview_surface = new Surface(preview_texture);
+            raw_reader = ImageReader.newInstance(max_res_raw_size.getWidth(), max_res_raw_size.getHeight(), max_res_raw_format, 1);
+            List<OutputConfiguration> outputs = new ArrayList<>();
+            OutputConfiguration preview_config = new OutputConfiguration(preview_surface);
+            OutputConfiguration raw_config = new OutputConfiguration(raw_reader.getSurface());
+            if( cameraIdSPhysical != null ) {
+                preview_config.setPhysicalCameraId(cameraIdSPhysical);
+                raw_config.setPhysicalCameraId(cameraIdSPhysical);
+            }
+            outputs.add(preview_config);
+            outputs.add(raw_config);
+            SessionConfiguration session_config = new SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, new java.util.concurrent.Executor() {
+                @Override
+                public void execute(Runnable command) {
+                    command.run();
+                }
+            }, new CameraCaptureSession.StateCallback() {
+                @Override
+                public void onConfigured(@NonNull CameraCaptureSession session) {
+                }
+
+                @Override
+                public void onConfigureFailed(@NonNull CameraCaptureSession session) {
+                }
+            });
+            boolean supported = camera.isSessionConfigurationSupported(session_config);
+            if( MyDebug.LOG )
+                Log.d(TAG, "isSessionConfigurationSupported for max res: " + supported);
+            return supported;
+        }
+        catch(Exception e) {
+            // e.g., UnsupportedOperationException if the device can't answer this - don't treat as unsupported
+            Log.w(TAG, "can't check max res session support: " + e);
+            return null;
+        }
+        finally {
+            if( raw_reader != null )
+                raw_reader.close();
+            if( preview_surface != null )
+                preview_surface.release();
+            if( preview_texture != null )
+                preview_texture.release();
+        }
+    }
+
+    private void setupMaxResRaw(CameraFeatures camera_features, CameraCharacteristics logical_characteristics) {
+        // n.b., if a specific lens (physical camera) is selected, "characteristics" are those of the physical camera, but capture
+        // requests (including SENSOR_PIXEL_MODE) are sent to the logical camera - so check the keys against both, and use the logical
+        // camera's characteristics when setting up requests
+        max_res_request_characteristics = logical_characteristics;
         max_res_raw_size = null;
         max_res_raw_format = ImageFormat.RAW_SENSOR;
         camera_features.supports_max_res_raw = false;
@@ -3867,13 +3941,7 @@ public class CameraController2 extends CameraController {
         }
         else {
             try {
-                boolean has_pixel_mode_key = false;
-                for(CaptureRequest.Key<?> key : characteristics.getAvailableCaptureRequestKeys()) {
-                    if( CaptureRequest.SENSOR_PIXEL_MODE.getName().equals(key.getName()) ) {
-                        has_pixel_mode_key = true;
-                        break;
-                    }
-                }
+                boolean has_pixel_mode_key = hasPixelModeKey(characteristics) || hasPixelModeKey(logical_characteristics);
                 StreamConfigurationMap max_res_configs = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION);
                 Rect max_res_active_array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE_MAXIMUM_RESOLUTION);
                 status.append("pixelModeKey=").append(has_pixel_mode_key);
@@ -3899,6 +3967,15 @@ public class CameraController2 extends CameraController {
                         if( max_res_raw_size == null && best != null && (long)best.getWidth()*best.getHeight() > (long)raw_size.getWidth()*raw_size.getHeight() ) {
                             max_res_raw_size = best;
                             max_res_raw_format = format;
+                        }
+                    }
+                    if( max_res_raw_size != null && cameraIdSPhysical != null ) {
+                        // For a specific lens, the stream is for a physical camera of the logical camera, so ask the camera whether it can
+                        // do this. (We don't need to do this for the default lens, which is known to work.)
+                        Boolean session_supported = isMaxResSessionSupported();
+                        status.append(", lens ").append(cameraIdSPhysical).append(" session supported=").append(session_supported);
+                        if( Boolean.FALSE.equals(session_supported) ) {
+                            max_res_raw_size = null;
                         }
                     }
                 }
@@ -4079,8 +4156,22 @@ public class CameraController2 extends CameraController {
         stillBuilder.set(CaptureRequest.CONTROL_ENABLE_ZSL, false);
         // In maximum resolution mode, crop region and metering regions are relative to the maximum resolution
         // active array, so need to rescale from the default one. (Zoom is handled by CONTROL_ZOOM_RATIO.)
-        Rect max_res_active_array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE_MAXIMUM_RESOLUTION);
-        Rect active_array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+        // n.b., the request is sent to the logical camera, so these are the logical camera's arrays (even if a specific lens is selected)
+        CameraCharacteristics request_characteristics = max_res_request_characteristics != null ? max_res_request_characteristics : characteristics;
+        if( cameraIdSPhysical != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ) {
+            // also request maximum resolution for the physical camera, if it can be set separately
+            List<CaptureRequest.Key<?>> physical_keys = request_characteristics.getAvailablePhysicalCameraRequestKeys();
+            if( physical_keys != null ) {
+                for(CaptureRequest.Key<?> key : physical_keys) {
+                    if( CaptureRequest.SENSOR_PIXEL_MODE.getName().equals(key.getName()) ) {
+                        stillBuilder.setPhysicalCameraKey(CaptureRequest.SENSOR_PIXEL_MODE, CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION, cameraIdSPhysical);
+                        break;
+                    }
+                }
+            }
+        }
+        Rect max_res_active_array = request_characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE_MAXIMUM_RESOLUTION);
+        Rect active_array = request_characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
         if( max_res_active_array != null ) {
             stillBuilder.set(CaptureRequest.SCALER_CROP_REGION, new Rect(max_res_active_array));
             if( active_array != null && active_array.width() > 0 && active_array.height() > 0 ) {

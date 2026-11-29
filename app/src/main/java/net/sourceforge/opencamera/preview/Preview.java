@@ -3160,6 +3160,21 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 }
             }
 
+            if( applicationInterface.getMaxResRawPref() ) {
+                // if the maximum resolution is enabled and available for this camera/lens, select it (once, so that the user can choose
+                // another resolution afterwards) - this is so that it applies to all lenses, not just the one in use when it was enabled
+                int max_res_index = -1;
+                for(int i=0;i<photo_sizes.size();i++) {
+                    if( photo_sizes.get(i).max_res )
+                        max_res_index = i;
+                }
+                if( max_res_index != -1 && applicationInterface.useMaxResAsDefault() ) {
+                    if( MyDebug.LOG )
+                        Log.d(TAG, "select maximum resolution for this camera/lens");
+                    current_size_index = max_res_index;
+                }
+            }
+
             if( current_size_index == -1 ) {
                 // set to largest
                 CameraController.Size current_size = null;

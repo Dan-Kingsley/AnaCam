@@ -395,6 +395,11 @@ public abstract class BasicApplicationInterface implements ApplicationInterface 
     }
 
     @Override
+    public boolean useMaxResAsDefault() {
+        return false;
+    }
+
+    @Override
     public boolean getMaxResJpegPref() {
         return false;
     }
