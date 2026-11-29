@@ -95,6 +95,10 @@ public class PreferenceKeys {
 
     public static final String RawPreferenceKey = "preference_raw";
 
+    public static final String MaxResRawPreferenceKey = "preference_max_res_raw";
+
+    public static final String MaxResRemosaicPreferenceKey = "preference_max_res_remosaic";
+
     public static final String AllowRawForExpoBracketingPreferenceKey = "preference_raw_expo_bracketing";
 
     public static final String AllowRawForFocusBracketingPreferenceKey = "preference_raw_focus_bracketing";

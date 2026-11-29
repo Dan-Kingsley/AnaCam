@@ -126,6 +126,12 @@ public abstract class CameraController {
         public boolean supports_burst; // whether setBurstTye(BURSTTYPE_NORMAL) can be used
         public boolean supports_jpeg_r; // whether supports JPEG_R (Ultra HDR)
         public boolean supports_raw;
+        /** Whether a maximum resolution RAW mode is available (e.g., the 50MP mode on the Pixel 9 Pro), via
+         *  SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION. Note this can be true even if the camera doesn't report the
+         *  ULTRA_HIGH_RESOLUTION_SENSOR capability. Only set if supports_raw is also true.
+         */
+        public boolean supports_max_res_raw;
+        public Size max_res_raw_size; // only set if supports_max_res_raw is true
         public float view_angle_x; // horizontal angle of view in degrees (when unzoomed)
         public float view_angle_y; // vertical angle of view in degrees (when unzoomed)
 
@@ -543,6 +549,13 @@ public abstract class CameraController {
      *                       caught by the callera).
      */
     public abstract void setRaw(boolean want_raw, int max_raw_images);
+
+    /** Sets whether RAW photos should be taken at the camera's maximum resolution (only applies if
+     *  setRaw(true, ...) is also set, and CameraFeatures.supports_max_res_raw). In this mode, only RAW (DNG)
+     *  is captured, not JPEG. As for setRaw(), this must be called before the capture session is created.
+     * @param remosaic_mode One of MaxResRaw.REMOSAIC_*.
+     */
+    public abstract void setMaxResRaw(boolean want_max_res_raw, int remosaic_mode);
 
     /** Request a capture session compatible with high speed frame rates.
      *  This should be called only when the preview is paused or not yet started.

@@ -390,6 +390,16 @@ public abstract class BasicApplicationInterface implements ApplicationInterface 
     }
 
     @Override
+    public boolean getMaxResRawPref() {
+        return false;
+    }
+
+    @Override
+    public int getMaxResRemosaicPref() {
+        return 0;
+    }
+
+    @Override
     public boolean useCamera2DummyCaptureHack() {
         return false;
     }

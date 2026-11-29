@@ -130,6 +130,15 @@ public class PreferenceSubPhoto extends PreferenceSubScreen {
             pref.setEntryValues(R.array.preference_image_format_values_nojpegr);
         }
 
+        {
+            final boolean supports_max_res_raw = bundle.getBoolean("supports_max_res_raw");
+            if( !( supports_raw && supports_max_res_raw ) ) {
+                PreferenceGroup pg = (PreferenceGroup)this.findPreference("preferences_root");
+                pg.removePreference(findPreference("preference_max_res_raw"));
+                pg.removePreference(findPreference("preference_max_res_remosaic"));
+            }
+        }
+
         if( !supports_raw ) {
             Preference pref = findPreference("preference_raw");
             //PreferenceGroup pg = (PreferenceGroup)this.findPreference("preference_screen_photo_settings");

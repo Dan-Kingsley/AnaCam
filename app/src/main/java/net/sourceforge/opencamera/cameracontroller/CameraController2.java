@@ -245,6 +245,12 @@ public class CameraController2 extends CameraController {
     private int max_raw_images;
     private android.util.Size raw_size;
     private ImageReader imageReaderRaw;
+    // maximum resolution RAW mode (e.g., 50MP on Pixel 9 Pro), see MaxResRaw
+    private android.util.Size max_res_raw_size; // null if not supported for this camera
+    private int max_res_raw_format; // ImageFormat.RAW10 or ImageFormat.RAW_SENSOR
+    private boolean want_max_res_raw;
+    private int max_res_remosaic_mode = MaxResRaw.REMOSAIC_AUTO;
+    private boolean max_res_raw_active; // whether imageReaderRaw is a maximum resolution reader (in which case we capture RAW only)
     private OnImageAvailableListener onImageAvailableListener;
     private OnRawImageAvailableListener onRawImageAvailableListener;
     private PictureCallback picture_cb;
@@ -950,10 +956,10 @@ public class CameraController2 extends CameraController {
                     // This isn't required, but can give an appearance of better performance to the user, as the thumbnail
                     // animation for a photo having been taken comes from the JPEG.
                     // We don't do this for burst mode, as it would get too complicated trying to enforce an ordering...
-                    pending_raw_image = new RawImage(dngCreator, image);
+                    pending_raw_image = createRawImage(dngCreator, image);
                 }
                 else if( burst_single_request ) {
-                    pending_burst_images_raw.add(new RawImage(dngCreator, image));
+                    pending_burst_images_raw.add(createRawImage(dngCreator, image));
                     if( MyDebug.LOG ) {
                         Log.d(TAG, "pending_burst_images_raw size is now: " + pending_burst_images_raw.size());
                     }
@@ -987,7 +993,7 @@ public class CameraController2 extends CameraController {
                     picture_cb.onRawBurstPictureTaken(single_burst_complete_images);
                 }
                 else if( !burst_single_request ) {
-                    picture_cb.onRawPictureTaken(new RawImage(dngCreator, image));
+                    picture_cb.onRawPictureTaken(createRawImage(dngCreator, image));
                 }
 
                 synchronized( background_camera_lock ) {
@@ -1577,6 +1583,7 @@ public class CameraController2 extends CameraController {
             imageReader = null;
             onImageAvailableListener = null;
         }
+        max_res_raw_active = false;
         if( imageReaderRaw != null ) {
             imageReaderRaw.close();
             imageReaderRaw = null;
@@ -2169,6 +2176,8 @@ public class CameraController2 extends CameraController {
                 Log.d(TAG, "RAW capability not supported");
             want_raw = false; // just in case it got set to true somehow
         }
+
+        setupMaxResRaw(camera_features);
 
         if( MyDebug.LOG ) {
             Log.d(TAG, "output_formats: " + Arrays.toString(configs.getOutputFormats()));
@@ -3817,6 +3826,152 @@ public class CameraController2 extends CameraController {
         return this.want_raw;
     }
 
+    /** Detects whether the camera supports taking RAW photos at maximum resolution.
+     *  Note we deliberately don't require REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR: the Pixel 9 Pro
+     *  doesn't report that capability, but does report the maximum resolution stream configuration map (8160x6144 RAW10
+     *  for the main camera) and lists SENSOR_PIXEL_MODE as a supported request key.
+     */
+    private void setupMaxResRaw(CameraFeatures camera_features) {
+        max_res_raw_size = null;
+        max_res_raw_format = ImageFormat.RAW_SENSOR;
+        camera_features.supports_max_res_raw = false;
+        camera_features.max_res_raw_size = null;
+        if( Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !camera_features.supports_raw || raw_size == null ) {
+            return;
+        }
+        try {
+            boolean has_pixel_mode_key = false;
+            for(CaptureRequest.Key<?> key : characteristics.getAvailableCaptureRequestKeys()) {
+                if( CaptureRequest.SENSOR_PIXEL_MODE.getName().equals(key.getName()) ) {
+                    has_pixel_mode_key = true;
+                    break;
+                }
+            }
+            StreamConfigurationMap max_res_configs = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION);
+            Rect max_res_active_array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE_MAXIMUM_RESOLUTION);
+            if( MyDebug.LOG ) {
+                Log.d(TAG, "has_pixel_mode_key: " + has_pixel_mode_key);
+                Log.d(TAG, "max_res_configs: " + max_res_configs);
+                Log.d(TAG, "max_res_active_array: " + max_res_active_array);
+            }
+            if( !has_pixel_mode_key || max_res_configs == null || max_res_active_array == null ) {
+                return;
+            }
+            // prefer RAW_SENSOR if offered, otherwise RAW10 (which is all the Pixel 9 Pro offers)
+            int [] formats = new int[]{ ImageFormat.RAW_SENSOR, ImageFormat.RAW10 };
+            for(int format : formats) {
+                if( !max_res_configs.isOutputSupportedFor(format) )
+                    continue;
+                android.util.Size [] sizes = max_res_configs.getOutputSizes(format);
+                if( sizes == null )
+                    continue;
+                android.util.Size best = null;
+                for(android.util.Size size : sizes) {
+                    if( best == null || size.getWidth()*size.getHeight() > best.getWidth()*best.getHeight() ) {
+                        best = size;
+                    }
+                }
+                // only interesting if it's actually bigger than the normal RAW size
+                if( best != null && (long)best.getWidth()*best.getHeight() > (long)raw_size.getWidth()*raw_size.getHeight() ) {
+                    max_res_raw_size = best;
+                    max_res_raw_format = format;
+                    break;
+                }
+            }
+        }
+        catch(Exception e) {
+            // e.g., IllegalArgumentException from getOutputSizes - just treat as not supported
+            MyDebug.logStackTrace(TAG, "exception checking max res raw support", e);
+            max_res_raw_size = null;
+        }
+        if( max_res_raw_size != null ) {
+            if( MyDebug.LOG )
+                Log.d(TAG, "max res raw supported: " + max_res_raw_size.getWidth() + " x " + max_res_raw_size.getHeight() + " format " + max_res_raw_format);
+            camera_features.supports_max_res_raw = true;
+            camera_features.max_res_raw_size = new CameraController.Size(max_res_raw_size.getWidth(), max_res_raw_size.getHeight());
+        }
+    }
+
+    @Override
+    public void setMaxResRaw(boolean want_max_res_raw, int remosaic_mode) {
+        if( MyDebug.LOG ) {
+            Log.d(TAG, "setMaxResRaw: " + want_max_res_raw);
+            Log.d(TAG, "remosaic_mode: " + remosaic_mode);
+        }
+        if( camera == null ) {
+            if( MyDebug.LOG )
+                Log.e(TAG, "no camera");
+            return;
+        }
+        this.max_res_remosaic_mode = remosaic_mode; // only used when saving, so can be changed at any time
+        if( this.want_max_res_raw == want_max_res_raw ) {
+            return;
+        }
+        if( want_max_res_raw && this.max_res_raw_size == null ) {
+            if( MyDebug.LOG )
+                Log.e(TAG, "can't set max res raw when not supported");
+            return;
+        }
+        if( hasCaptureSession() ) {
+            // can only call this when captureSession not created - as it affects how we create the imageReader
+            if( MyDebug.LOG )
+                Log.e(TAG, "can't set max res raw when captureSession running!");
+            throw new RuntimeException(); // throw as RuntimeException, as this is a programming error
+        }
+        this.want_max_res_raw = want_max_res_raw;
+    }
+
+    /** Creates the RawImage for the supplied image, taking into account whether we're in maximum resolution mode.
+     */
+    private RawImage createRawImage(DngCreator dngCreator, Image image) {
+        if( max_res_raw_active ) {
+            Integer cfa = characteristics.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT);
+            return new RawImage(dngCreator, image, true, cfa != null ? cfa : 0, max_res_remosaic_mode);
+        }
+        return new RawImage(dngCreator, image);
+    }
+
+    /** Adjusts a still capture request, so that it captures RAW at the sensor's maximum resolution.
+     *  The request must only target the maximum resolution RAW stream.
+     */
+    @RequiresApi(api = Build.VERSION_CODES.S)
+    private void setupMaxResStillRequest(CaptureRequest.Builder stillBuilder) {
+        stillBuilder.set(CaptureRequest.SENSOR_PIXEL_MODE, CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION);
+        // ZSL buffers are in the default (binned) mode
+        stillBuilder.set(CaptureRequest.CONTROL_ENABLE_ZSL, false);
+        // In maximum resolution mode, crop region and metering regions are relative to the maximum resolution
+        // active array, so need to rescale from the default one. (Zoom is handled by CONTROL_ZOOM_RATIO.)
+        Rect max_res_active_array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE_MAXIMUM_RESOLUTION);
+        Rect active_array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+        if( max_res_active_array != null ) {
+            stillBuilder.set(CaptureRequest.SCALER_CROP_REGION, new Rect(max_res_active_array));
+            if( active_array != null && active_array.width() > 0 && active_array.height() > 0 ) {
+                float scale_x = max_res_active_array.width() / (float)active_array.width();
+                float scale_y = max_res_active_array.height() / (float)active_array.height();
+                scaleMeteringRegions(stillBuilder, CaptureRequest.CONTROL_AF_REGIONS, scale_x, scale_y);
+                scaleMeteringRegions(stillBuilder, CaptureRequest.CONTROL_AE_REGIONS, scale_x, scale_y);
+                scaleMeteringRegions(stillBuilder, CaptureRequest.CONTROL_AWB_REGIONS, scale_x, scale_y);
+            }
+        }
+    }
+
+    private static void scaleMeteringRegions(CaptureRequest.Builder builder, CaptureRequest.Key<MeteringRectangle[]> key, float scale_x, float scale_y) {
+        MeteringRectangle [] regions = builder.get(key);
+        if( regions == null )
+            return;
+        MeteringRectangle [] new_regions = new MeteringRectangle[regions.length];
+        for(int i=0;i<regions.length;i++) {
+            MeteringRectangle r = regions[i];
+            new_regions[i] = new MeteringRectangle(
+                    Math.round(r.getX() * scale_x),
+                    Math.round(r.getY() * scale_y),
+                    Math.round(r.getWidth() * scale_x),
+                    Math.round(r.getHeight() * scale_y),
+                    r.getMeteringWeight());
+        }
+        builder.set(key, new_regions);
+    }
+
     @Override
     public void setVideoHighSpeed(boolean want_video_high_speed) {
         if( MyDebug.LOG )
@@ -4089,10 +4244,19 @@ public class CameraController2 extends CameraController {
         // If ever we want to change this on future, we should ensure that all image available listeners (JPEG+RAW) are
         // using the same handler/thread.
         imageReader.setOnImageAvailableListener(onImageAvailableListener = new OnImageAvailableListener(), null);
+        max_res_raw_active = false;
         if( want_raw && raw_size != null && !previewIsVideoMode  ) {
             // unlike the JPEG imageReader, we can't read the data and close the image straight away, so we need to allow a larger
             // value for maxImages
-            imageReaderRaw = ImageReader.newInstance(raw_size.getWidth(), raw_size.getHeight(), ImageFormat.RAW_SENSOR, max_raw_images);
+            if( want_max_res_raw && max_res_raw_size != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ) {
+                // images are very large (60-100MB each), so limit how many we hold
+                int max_images = Math.max(1, Math.min(max_raw_images, 2));
+                imageReaderRaw = ImageReader.newInstance(max_res_raw_size.getWidth(), max_res_raw_size.getHeight(), max_res_raw_format, max_images);
+                max_res_raw_active = true;
+            }
+            else {
+                imageReaderRaw = ImageReader.newInstance(raw_size.getWidth(), raw_size.getHeight(), ImageFormat.RAW_SENSOR, max_raw_images);
+            }
             if( MyDebug.LOG ) {
                 Log.d(TAG, "created new imageReaderRaw: " + imageReaderRaw);
                 Log.d(TAG, "imageReaderRaw surface: " + imageReaderRaw.getSurface().toString());
@@ -5571,6 +5735,12 @@ public class CameraController2 extends CameraController {
                     // but if ever this is changed, can only support the preview_surface as a target
                     surfaces = Collections.singletonList(preview_surface);
                 }
+                else if( imageReaderRaw != null && max_res_raw_active ) {
+                    // maximum resolution mode captures RAW only (a request can't mix maximum resolution and
+                    // default mode streams), so don't include the JPEG stream, to keep the stream
+                    // configuration as simple as possible for the HAL
+                    surfaces = Arrays.asList(preview_surface, imageReaderRaw.getSurface());
+                }
                 else if( imageReaderRaw != null ) {
                     surfaces = Arrays.asList(preview_surface, imageReader.getSurface(), imageReaderRaw.getSurface());
                 }
@@ -6281,7 +6451,11 @@ public class CameraController2 extends CameraController {
 
         if( !previewIsVideoMode ) {
             // special burst modes not supported for photo snapshots when recording video
-            if( burst_type == BurstType.BURSTTYPE_EXPO || burst_type == BurstType.BURSTTYPE_FOCUS ) {
+            // bursts not supported in maximum resolution mode (the application shouldn't enable this combination, but just in case)
+            if( max_res_raw_active ) {
+                // single shot
+            }
+            else if( burst_type == BurstType.BURSTTYPE_EXPO || burst_type == BurstType.BURSTTYPE_FOCUS ) {
                 takePictureBurstBracketing();
                 if( MyDebug.LOG ) {
                     Log.d(TAG, "takePictureAfterPrecapture() took: " + (System.currentTimeMillis() - debug_time));
@@ -6349,9 +6523,16 @@ public class CameraController2 extends CameraController {
                 }
                 clearPending();
                 // shouldn't add preview surface as a target - no known benefit to doing so
-                stillBuilder.addTarget(imageReader.getSurface());
-                if( imageReaderRaw != null )
+                if( max_res_raw_active && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ) {
+                    // RAW only, at maximum resolution
+                    setupMaxResStillRequest(stillBuilder);
                     stillBuilder.addTarget(imageReaderRaw.getSurface());
+                }
+                else {
+                    stillBuilder.addTarget(imageReader.getSurface());
+                    if( imageReaderRaw != null )
+                        stillBuilder.addTarget(imageReaderRaw.getSurface());
+                }
 
                 n_burst = 1;
                 n_burst_taken = 0;
@@ -7444,7 +7625,7 @@ public class CameraController2 extends CameraController {
                 return;
             }
             this.picture_cb = picture;
-            this.jpeg_todo = true;
+            this.jpeg_todo = !max_res_raw_active; // maximum resolution mode only captures RAW
             this.raw_todo = imageReaderRaw != null;
             this.done_all_captures = false;
             this.take_picture_error_cb = error;

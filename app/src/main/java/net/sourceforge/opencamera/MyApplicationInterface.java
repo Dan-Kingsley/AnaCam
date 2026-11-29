@@ -13,6 +13,7 @@ import java.util.Timer;
 import java.util.TimerTask;
 
 import net.sourceforge.opencamera.cameracontroller.CameraController;
+import net.sourceforge.opencamera.cameracontroller.MaxResRaw;
 import net.sourceforge.opencamera.cameracontroller.RawImage;
 import net.sourceforge.opencamera.preview.ApplicationInterface;
 import net.sourceforge.opencamera.preview.BasicApplicationInterface;
@@ -1880,6 +1881,29 @@ public class MyApplicationInterface extends BasicApplicationInterface {
     @Override
     public int getMaxRawImages() {
         return imageSaver.getMaxDNG();
+    }
+
+    /** Whether to take RAW photos at the maximum resolution (e.g., 50MP on Pixel 9 Pro). This captures RAW (DNG) only,
+     *  and is only supported in standard photo mode.
+     */
+    @Override
+    public boolean getMaxResRawPref() {
+        if( !sharedPreferences.getBoolean(PreferenceKeys.MaxResRawPreferenceKey, false) )
+            return false;
+        if( getPhotoMode() != PhotoMode.Standard )
+            return false;
+        return getRawPref() != RawPref.RAWPREF_JPEG_ONLY;
+    }
+
+    @Override
+    public int getMaxResRemosaicPref() {
+        switch( sharedPreferences.getString(PreferenceKeys.MaxResRemosaicPreferenceKey, "preference_max_res_remosaic_auto") ) {
+            case "preference_max_res_remosaic_always":
+                return MaxResRaw.REMOSAIC_ALWAYS;
+            case "preference_max_res_remosaic_never":
+                return MaxResRaw.REMOSAIC_NEVER;
+        }
+        return MaxResRaw.REMOSAIC_AUTO;
     }
 
     @Override

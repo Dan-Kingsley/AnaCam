@@ -336,6 +336,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     private boolean supports_burst;
     private boolean supports_jpeg_r;
     private boolean supports_raw;
+    private boolean supports_max_res_raw;
     private float view_angle_x;
     private float view_angle_y;
     private Set<String> physical_camera_ids; // if non-null, this camera is part of a logical camera that exposes these physical camera IDs
@@ -1759,6 +1760,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         supports_burst = false;
         supports_jpeg_r = false;
         supports_raw = false;
+        supports_max_res_raw = false;
         view_angle_x = 55.0f; // set a sensible default
         view_angle_y = 43.0f; // set a sensible default
         photo_sizes = null;
@@ -2296,6 +2298,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         else {
             camera_controller.setRaw(false, 0);
         }
+        camera_controller.setMaxResRaw(this.supports_max_res_raw && this.supports_raw && !is_extension && applicationInterface.getMaxResRawPref(), applicationInterface.getMaxResRemosaicPref());
 
         setupBurstMode();
 
@@ -2605,6 +2608,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             this.supports_burst = camera_features.supports_burst;
             this.supports_jpeg_r = camera_features.supports_jpeg_r;
             this.supports_raw = camera_features.supports_raw;
+            this.supports_max_res_raw = camera_features.supports_max_res_raw;
             this.view_angle_x = camera_features.view_angle_x;
             this.view_angle_y = camera_features.view_angle_y;
             this.supports_video_high_speed = camera_features.video_sizes_high_speed != null && !camera_features.video_sizes_high_speed.isEmpty();
@@ -7811,6 +7815,12 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
 
     public boolean supportsRaw() {
         return this.supports_raw;
+    }
+
+    /** Whether RAW photos can be taken at the camera's maximum resolution (e.g., 50MP on Pixel 9 Pro).
+     */
+    public boolean supportsMaxResRaw() {
+        return this.supports_max_res_raw;
     }
 
     /** Returns the horizontal angle of view in degrees (when unzoomed).
