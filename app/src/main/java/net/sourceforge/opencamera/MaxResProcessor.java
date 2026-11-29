@@ -9,6 +9,8 @@ import net.sourceforge.opencamera.cameracontroller.MaxResJob;
 import net.sourceforge.opencamera.cameracontroller.MaxResJpeg;
 import net.sourceforge.opencamera.cameracontroller.MaxResMerge;
 import net.sourceforge.opencamera.cameracontroller.MaxResRaw;
+import net.sourceforge.opencamera.looks.Look;
+import net.sourceforge.opencamera.looks.LookManager;
 
 import java.io.File;
 import java.io.IOException;
@@ -98,13 +100,15 @@ class MaxResProcessor {
             params.jpeg_quality = ref_job.jpeg_quality;
             params.exif_orientation = ref_job.orientation;
             params.desqueeze = ref_job.desqueeze;
+            final Look look = LookManager.get(context, ref_job.look_id);
+            params.look = look;
             if( hdr ) {
                 params.tone_mode = MaxResJpeg.TONE_HDR;
                 params.tone_white = max_radiance;
             }
             params.exif_segment = MaxResExif.buildApp1(ref_job, MaxResJpeg.outputWidth(width, ref_job.desqueeze), height);
             final byte [] jpeg = MaxResJpeg.develop(pixels, width, height, params);
-            MaxResSaver.Saved saved = saver.save("jpg", "image/jpeg", date, ref_job.suffix, new MaxResSaver.Writer() {
+            MaxResSaver.Saved saved = saver.save("jpg", "image/jpeg", date, ref_job.suffix + (look != null ? look.fileSuffix() : ""), new MaxResSaver.Writer() {
                 @Override
                 public void write(OutputStream output) throws IOException {
                     output.write(jpeg);
@@ -164,12 +168,14 @@ class MaxResProcessor {
                 params.jpeg_quality = job.jpeg_quality;
                 params.exif_orientation = job.orientation;
                 params.desqueeze = job.desqueeze;
+                final Look look = LookManager.get(context, job.look_id);
+                params.look = look;
                 if( job.merge_mode == MaxResJob.MERGE_DRO )
                     params.tone_mode = MaxResJpeg.TONE_DRO;
                 int out_width = MaxResJpeg.outputWidth(job.width, job.desqueeze);
                 params.exif_segment = MaxResExif.buildApp1(job, out_width, job.height);
                 final byte [] jpeg = MaxResJpeg.develop(pixels, job.width, job.height, params);
-                MaxResSaver.Saved saved = saver.save("jpg", "image/jpeg", date, job.suffix, new MaxResSaver.Writer() {
+                MaxResSaver.Saved saved = saver.save("jpg", "image/jpeg", date, job.suffix + (look != null ? look.fileSuffix() : ""), new MaxResSaver.Writer() {
                     @Override
                     public void write(OutputStream output) throws IOException {
                         output.write(jpeg);

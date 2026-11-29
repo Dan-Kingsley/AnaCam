@@ -1161,4 +1161,15 @@
             <li>Various other improvements and bug fixes.\n</li>
         </ul>
     </string>
+
+    <!-- Looks -->
+    <string name="looks">Looks</string>
+    <string name="looks_default">Default</string>
+    <string name="looks_import">Import</string>
+    <string name="looks_hint">Tap a look to use it. Long press to remove one.</string>
+    <string name="looks_empty_hint">No looks yet. Tap Import to add a .zip of profiles.</string>
+    <string name="looks_importing">Importing looks…</string>
+    <string name="looks_imported">Imported %d looks</string>
+    <string name="looks_import_failed">Couldn\'t import looks: %s</string>
+    <string name="looks_removed">Removed %s</string>
 </resources>

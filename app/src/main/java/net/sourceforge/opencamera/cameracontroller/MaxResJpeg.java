@@ -86,6 +86,7 @@ public class MaxResJpeg {
          *  TONE_DRO to lift the shadows of a single frame. */
         public int tone_mode;
         public float tone_white = 1.0f; // for TONE_HDR: the largest radiance (relative to the reference frame's white) that can occur
+        public net.sourceforge.opencamera.looks.Look look; // look to apply, or null
         public byte [] exif_segment; // complete EXIF APP1 segment to put in the JPEG (if null, only the orientation is put in)
     }
 
@@ -184,6 +185,11 @@ public class MaxResJpeg {
         if( MyDebug.LOG )
             Log.d(TAG, "time to demosaic: " + (System.currentTimeMillis() - start_time));
 
+        if( params.look != null ) {
+            net.sourceforge.opencamera.looks.LookApplier.apply(bitmap, params.look);
+            if( MyDebug.LOG )
+                Log.d(TAG, "time after look: " + (System.currentTimeMillis() - start_time));
+        }
         ByteArrayOutputStream stream = new ByteArrayOutputStream(width * height / 2);
         boolean ok = bitmap.compress(Bitmap.CompressFormat.JPEG, params.jpeg_quality, stream);
         bitmap.recycle();

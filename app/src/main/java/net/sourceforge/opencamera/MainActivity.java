@@ -7,6 +7,10 @@ import net.sourceforge.opencamera.cameracontroller.CameraControllerManager2;
 import net.sourceforge.opencamera.preview.Preview;
 import net.sourceforge.opencamera.preview.VideoProfile;
 import net.sourceforge.opencamera.remotecontrol.BluetoothRemoteControl;
+import net.sourceforge.opencamera.looks.Look;
+import net.sourceforge.opencamera.looks.LookManager;
+import net.sourceforge.opencamera.looks.LookPreview;
+import net.sourceforge.opencamera.ui.LooksDialog;
 import net.sourceforge.opencamera.ui.DrawPreview;
 import net.sourceforge.opencamera.ui.FolderChooserDialog;
 import net.sourceforge.opencamera.ui.MainUI;
@@ -189,6 +193,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
     private static final int CHOOSE_SAVE_FOLDER_SAF_CODE = 42;
     private static final int CHOOSE_GHOST_IMAGE_SAF_CODE = 43;
     private static final int CHOOSE_LOAD_SETTINGS_SAF_CODE = 44;
+    private static final int CHOOSE_LOOKS_CODE = 45;
 
     // for testing; must be volatile for test project reading the state
     // n.b., avoid using static, as static variables are shared between different instances of an application,
@@ -258,6 +263,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
 
         setContentView(R.layout.activity_main);
         PreferenceManager.setDefaultValues(this, R.xml.preferences, false); // initialise any unset preferences to their default values
+        LookManager.init(this);
         if( MyDebug.LOG )
             Log.d(TAG, "onCreate: time after setting default preference values: " + (System.currentTimeMillis() - debug_time));
 
@@ -1398,6 +1404,21 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         // the process was killed), and keep the UI up to date as they finish
         MaxResQueue.setListener(max_res_listener);
         MaxResService.startIfPending(this);
+        LookManager.setListener(new LookManager.Listener() {
+            @Override
+            public void onLooksChanged() {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        updateLookUI();
+                        if( looks_dialog != null && looks_dialog.isShowing() )
+                            looks_dialog.refresh();
+                    }
+                });
+            }
+        });
+        LookPreview.reset();
+        updateLookUI();
 
         // Set black window background; also needed if we hide the virtual buttons in immersive mode
         // Note that we do it here rather than customising the theme's android:windowBackground, so this doesn't affect other views - in particular, the MyPreferenceFragment settings
@@ -1580,6 +1601,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         super.onPause(); // docs say to call this before freeing other things
         this.app_is_paused = true;
         MaxResQueue.setListener(null); // the service carries on without us
+        LookManager.setListener(null);
 
         mainUI.destroyPopup(); // important as user could change/reset settings from Android settings when pausing
         if( this.switch_multi_camera_dialog != null ) {
@@ -2461,6 +2483,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
 
         mainUI.setTakePhotoIcon();
         mainUI.setPopupIcon(); // needed as turning to video mode or back can turn flash mode off or back on
+        updateLookUI();
 
         // ensure icons invisible if they're affected by being in video mode or not (e.g., on-screen RAW icon)
         // (if enabling them, we'll make the icon visible later on)
@@ -2475,6 +2498,73 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         if( MyDebug.LOG )
             Log.d(TAG, "clickedExposure");
         mainUI.toggleExposureUI();
+    }
+
+    private LooksDialog looks_dialog;
+
+    /** Updates the viewfinder effect and the Looks icon, for the selected look.
+     */
+    public void updateLookUI() {
+        Look look = LookManager.getSelected();
+        // looks only apply to photos
+        LookPreview.update(preview.getView(), preview.isVideo() ? null : look);
+        ImageButton button = findViewById(R.id.looks);
+        if( button != null ) {
+            if( look != null )
+                button.setColorFilter(Color.rgb(79, 195, 247));
+            else
+                button.clearColorFilter();
+        }
+    }
+
+    public void clickedLooks(View view) {
+        if( MyDebug.LOG )
+            Log.d(TAG, "clickedLooks");
+        closePopup();
+        looks_dialog = new LooksDialog(this);
+        looks_dialog.show();
+    }
+
+    /** Lets the user pick a .zip of profiles (or a .cube) to import as looks.
+     */
+    public void chooseLooksFile() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*"});
+        try {
+            startActivityForResult(intent, CHOOSE_LOOKS_CODE);
+        }
+        catch(android.content.ActivityNotFoundException e) {
+            Log.e(TAG, "no file chooser: " + e);
+            android.widget.Toast.makeText(this, getString(R.string.looks_import_failed, "no file chooser"), android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void importLooks(final Uri uri) {
+        android.widget.Toast.makeText(this, R.string.looks_importing, android.widget.Toast.LENGTH_SHORT).show();
+        final Context app_context = getApplicationContext();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String message;
+                try {
+                    int n = LookManager.importFrom(app_context, uri);
+                    message = getString(R.string.looks_imported, n);
+                }
+                catch(Throwable e) {
+                    Log.e(TAG, "failed to import looks: " + e);
+                    message = getString(R.string.looks_import_failed, e.getMessage());
+                }
+                final String final_message = message;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        android.widget.Toast.makeText(MainActivity.this, final_message, android.widget.Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }, "ImportLooks").start();
     }
 
     public void clickedSettings(View view) {
@@ -4551,6 +4641,11 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         super.onActivityResult(requestCode, resultCode, resultData);
 
         switch( requestCode ) {
+            case CHOOSE_LOOKS_CODE:
+                if( resultCode == RESULT_OK && resultData != null && resultData.getData() != null ) {
+                    importLooks(resultData.getData());
+                }
+                break;
             case CHOOSE_SAVE_FOLDER_SAF_CODE:
                 if( resultCode == RESULT_OK && resultData != null ) {
                     Uri treeUri = resultData.getData();

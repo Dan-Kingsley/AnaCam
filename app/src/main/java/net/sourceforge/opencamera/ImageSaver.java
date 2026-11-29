@@ -176,6 +176,7 @@ public class ImageSaver extends Thread {
         final String custom_tag_copyright;
         final int sample_factor; // sampling factor for thumbnail, higher means lower quality
         final float anamorphic_desqueeze_factor; // 1.0f for no desqueeze, 1.33f or 1.55f for anamorphic
+        final net.sourceforge.opencamera.looks.Look look = net.sourceforge.opencamera.looks.LookManager.getSelected(); // the look selected when the photo was taken (null for Default)
 
         Request(Type type,
                 ProcessType process_type,
@@ -1892,6 +1893,10 @@ public class ImageSaver extends Thread {
         boolean success = false;
         final MyApplicationInterface applicationInterface = main_activity.getApplicationInterface();
         boolean raw_only = !ignore_raw_only && applicationInterface.isRawOnly();
+        if( request.look != null && !request.image_capture_intent ) {
+            // identify the look in the filename
+            filename_suffix = filename_suffix + request.look.fileSuffix();
+        }
         if( MyDebug.LOG )
             Log.d(TAG, "raw_only: " + raw_only);
         StorageUtils storageUtils = main_activity.getStorageUtils();

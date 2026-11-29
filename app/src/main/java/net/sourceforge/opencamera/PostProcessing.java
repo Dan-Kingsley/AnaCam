@@ -271,6 +271,32 @@ public class PostProcessing {
      * @param factor The desqueeze factor (1.33f or 1.55f).
      * @return A bitmap representing the desqueezed jpeg.
      */
+    /** Applies a look (see the looks package) to the image.
+     */
+    private static Bitmap applyLook(byte [] data, Bitmap bitmap, net.sourceforge.opencamera.looks.Look look) {
+        long time_s = System.currentTimeMillis();
+        if( bitmap == null ) {
+            bitmap = ImageUtils.loadBitmapWithRotation(data, true);
+            if( bitmap == null ) {
+                System.gc();
+                return null;
+            }
+        }
+        if( !bitmap.isMutable() || bitmap.getConfig() != Bitmap.Config.ARGB_8888 ) {
+            Bitmap copy = bitmap.copy(Bitmap.Config.ARGB_8888, true);
+            if( copy == null ) {
+                Log.e(TAG, "failed to copy bitmap to apply look");
+                return bitmap;
+            }
+            bitmap.recycle();
+            bitmap = copy;
+        }
+        net.sourceforge.opencamera.looks.LookApplier.apply(bitmap, look);
+        if( MyDebug.LOG )
+            Log.d(TAG, "time to apply look: " + (System.currentTimeMillis() - time_s));
+        return bitmap;
+    }
+
     private static Bitmap desqueezeImage(byte [] data, Bitmap bitmap, float factor) {
         if( MyDebug.LOG ) {
             Log.d(TAG, "desqueezeImage");
@@ -581,6 +607,9 @@ public class PostProcessing {
         }
         if( request.anamorphic_desqueeze_factor != 1.0f ) {
             bitmap = desqueezeImage(data, bitmap, request.anamorphic_desqueeze_factor);
+        }
+        if( request.look != null ) {
+            bitmap = applyLook(data, bitmap, request.look);
         }
         if( request.image_format != ImageSaver.Request.ImageFormat.STD && bitmap == null ) {
             if( MyDebug.LOG )

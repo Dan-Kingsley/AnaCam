@@ -4303,6 +4303,7 @@ public class CameraController2 extends CameraController {
         job.group_size = group_size;
         job.group_index = index;
         job.merge_mode = max_res_merge_mode;
+        job.look_id = net.sourceforge.opencamera.looks.LookManager.getSelectedId();
         boolean merged = ( max_res_merge_mode == MaxResJob.MERGE_HDR || max_res_merge_mode == MaxResJob.MERGE_NR ) && group_size > 1;
         if( !merged && group_size > 1 ) {
             // separate photos (burst, bracketing) need different filenames

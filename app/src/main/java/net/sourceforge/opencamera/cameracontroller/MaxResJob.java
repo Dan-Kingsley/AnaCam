@@ -85,6 +85,7 @@ public class MaxResJob {
     public int group_size = 1;
     public int group_index;
     public int merge_mode = MERGE_NONE;
+    public String look_id = ""; // the look (see the looks package) selected when the photo was taken, or empty for none
 
     /** For DNGs of merged frames, whose brightness has been scaled to fit in 16 bits (NaN if not present).
      */
@@ -266,6 +267,7 @@ public class MaxResJob {
         o.put("group_size", group_size);
         o.put("group_index", group_index);
         o.put("merge_mode", merge_mode);
+        o.put("look_id", look_id);
         if( !Double.isNaN(baseline_exposure) )
             o.put("baseline_exposure", baseline_exposure);
         o.put("jpeg_done", jpeg_done);
@@ -319,6 +321,7 @@ public class MaxResJob {
         job.group_size = o.optInt("group_size", 1);
         job.group_index = o.optInt("group_index", 0);
         job.merge_mode = o.optInt("merge_mode", MERGE_NONE);
+        job.look_id = o.optString("look_id", "");
         job.baseline_exposure = o.has("baseline_exposure") ? o.optDouble("baseline_exposure", Double.NaN) : Double.NaN;
         job.jpeg_done = o.optBoolean("jpeg_done", false);
         job.dng_done = o.optBoolean("dng_done", false);
