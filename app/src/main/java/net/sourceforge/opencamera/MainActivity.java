@@ -2695,6 +2695,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         bundle.putBoolean("supports_jpeg_r", this.preview.supportsJpegR());
         bundle.putBoolean("supports_raw", this.preview.supportsRaw());
         bundle.putBoolean("supports_max_res_raw", this.preview.supportsMaxResRaw());
+        bundle.putString("max_res_raw_status", this.preview.getMaxResRawStatus());
         bundle.putBoolean("supports_burst_raw", this.supportsBurstRaw());
         bundle.putBoolean("supports_optimise_focus_latency", this.supportsOptimiseFocusLatency());
         bundle.putBoolean("supports_preshots", this.supportsPreShots());

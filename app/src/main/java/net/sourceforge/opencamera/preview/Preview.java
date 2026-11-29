@@ -337,6 +337,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     private boolean supports_jpeg_r;
     private boolean supports_raw;
     private boolean supports_max_res_raw;
+    private String max_res_raw_status;
     private float view_angle_x;
     private float view_angle_y;
     private Set<String> physical_camera_ids; // if non-null, this camera is part of a logical camera that exposes these physical camera IDs
@@ -2298,7 +2299,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         else {
             camera_controller.setRaw(false, 0);
         }
-        camera_controller.setMaxResRaw(this.supports_max_res_raw && this.supports_raw && !is_extension && applicationInterface.getMaxResRawPref(), applicationInterface.getMaxResRemosaicPref());
+        camera_controller.setMaxResRaw(this.supports_max_res_raw && this.supports_raw && !is_extension && applicationInterface.getMaxResRawPref(), applicationInterface.getMaxResRemosaicPref(), applicationInterface.getMaxResJpegPref());
 
         setupBurstMode();
 
@@ -2609,6 +2610,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             this.supports_jpeg_r = camera_features.supports_jpeg_r;
             this.supports_raw = camera_features.supports_raw;
             this.supports_max_res_raw = camera_features.supports_max_res_raw;
+            this.max_res_raw_status = camera_features.max_res_raw_status;
             this.view_angle_x = camera_features.view_angle_x;
             this.view_angle_y = camera_features.view_angle_y;
             this.supports_video_high_speed = camera_features.video_sizes_high_speed != null && !camera_features.video_sizes_high_speed.isEmpty();
@@ -7821,6 +7823,12 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
      */
     public boolean supportsMaxResRaw() {
         return this.supports_max_res_raw;
+    }
+
+    /** Human readable explanation of whether (and why not) maximum resolution RAW is supported; may be null.
+     */
+    public String getMaxResRawStatus() {
+        return this.max_res_raw_status;
     }
 
     /** Returns the horizontal angle of view in degrees (when unzoomed).

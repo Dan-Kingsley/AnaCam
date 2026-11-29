@@ -1895,6 +1895,13 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         return getRawPref() != RawPref.RAWPREF_JPEG_ONLY;
     }
 
+    /** Whether to also provide a JPEG at maximum resolution - i.e., unless in RAW only mode.
+     */
+    @Override
+    public boolean getMaxResJpegPref() {
+        return !isRawOnly();
+    }
+
     @Override
     public int getMaxResRemosaicPref() {
         switch( sharedPreferences.getString(PreferenceKeys.MaxResRemosaicPreferenceKey, "preference_max_res_remosaic_auto") ) {

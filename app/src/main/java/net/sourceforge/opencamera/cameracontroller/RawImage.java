@@ -21,6 +21,7 @@ public class RawImage {
     private final boolean max_res; // whether this is a maximum resolution image that needs converting (see MaxResRaw)
     private final int cfa;
     private final int remosaic_mode;
+    private ByteBuffer converted_pixels; // cached result of MaxResRaw.convert(), so we only do it once if used for both JPEG and DNG
 
     public RawImage(DngCreator dngCreator, Image image) {
         this(dngCreator, image, false, 0, MaxResRaw.REMOSAIC_NEVER);
@@ -39,6 +40,21 @@ public class RawImage {
         this.remosaic_mode = remosaic_mode;
     }
 
+    /** For maximum resolution images only: returns the tightly packed 16-bit Bayer pixel data (remosaiced if
+     *  appropriate). The result is cached, and shouldn't be modified (use duplicate() if changing position).
+     *  May be slow, and uses lots of memory.
+     * @throws IllegalStateException if this isn't a maximum resolution image, or conversion fails.
+     * @throws OutOfMemoryError if there isn't enough memory.
+     */
+    public synchronized ByteBuffer getConvertedPixels() {
+        if( !max_res )
+            throw new IllegalStateException("not a max res image");
+        if( converted_pixels == null ) {
+            converted_pixels = MaxResRaw.convert(image, cfa, remosaic_mode);
+        }
+        return converted_pixels;
+    }
+
     /** Writes the dng file to the supplied output.
      */
     public void writeImage(OutputStream dngOutput) throws IOException {
@@ -48,7 +64,7 @@ public class RawImage {
             if( max_res ) {
                 ByteBuffer pixels;
                 try {
-                    pixels = MaxResRaw.convert(image, cfa, remosaic_mode);
+                    pixels = getConvertedPixels();
                 }
                 catch(OutOfMemoryError e) {
                     MyDebug.logStackTrace(TAG, "out of memory converting max res RAW image", e);
@@ -58,7 +74,7 @@ public class RawImage {
                     MyDebug.logStackTrace(TAG, "failed to convert max res RAW image", e);
                     throw new IOException();
                 }
-                dngCreator.writeByteBuffer(dngOutput, new Size(image.getWidth(), image.getHeight()), pixels, 0);
+                dngCreator.writeByteBuffer(dngOutput, new Size(image.getWidth(), image.getHeight()), pixels.duplicate(), 0);
             }
             else {
                 dngCreator.writeImage(dngOutput, image);
@@ -84,6 +100,7 @@ public class RawImage {
     public void close() {
         if( MyDebug.LOG )
             Log.d(TAG, "close");
+        converted_pixels = null;
         image.close();
         dngCreator.close();
     }

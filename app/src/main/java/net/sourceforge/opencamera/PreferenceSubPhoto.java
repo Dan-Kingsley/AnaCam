@@ -132,9 +132,17 @@ public class PreferenceSubPhoto extends PreferenceSubScreen {
 
         {
             final boolean supports_max_res_raw = bundle.getBoolean("supports_max_res_raw");
-            if( !( supports_raw && supports_max_res_raw ) ) {
-                PreferenceGroup pg = (PreferenceGroup)this.findPreference("preferences_root");
+            PreferenceGroup pg = (PreferenceGroup)this.findPreference("preferences_root");
+            if( !supports_raw || Build.VERSION.SDK_INT < Build.VERSION_CODES.S ) {
                 pg.removePreference(findPreference("preference_max_res_raw"));
+                pg.removePreference(findPreference("preference_max_res_remosaic"));
+            }
+            else if( !supports_max_res_raw ) {
+                // keep the option visible (but disabled), explaining why it isn't available for this camera
+                Preference pref = findPreference("preference_max_res_raw");
+                pref.setEnabled(false);
+                String status = bundle.getString("max_res_raw_status");
+                pref.setSummary(getString(R.string.preference_max_res_raw_unavailable) + (status != null ? "\n" + status : ""));
                 pg.removePreference(findPreference("preference_max_res_remosaic"));
             }
         }

@@ -132,6 +132,7 @@ public abstract class CameraController {
          */
         public boolean supports_max_res_raw;
         public Size max_res_raw_size; // only set if supports_max_res_raw is true
+        public String max_res_raw_status; // human readable explanation of whether/why maximum resolution RAW is supported (for diagnostics)
         public float view_angle_x; // horizontal angle of view in degrees (when unzoomed)
         public float view_angle_y; // vertical angle of view in degrees (when unzoomed)
 
@@ -554,8 +555,11 @@ public abstract class CameraController {
      *  setRaw(true, ...) is also set, and CameraFeatures.supports_max_res_raw). In this mode, only RAW (DNG)
      *  is captured, not JPEG. As for setRaw(), this must be called before the capture session is created.
      * @param remosaic_mode One of MaxResRaw.REMOSAIC_*.
+     * @param want_jpeg     Whether to also provide a JPEG, at the same (maximum) resolution. The camera can't output JPEG
+     *                      at maximum resolution, so this is developed from the RAW data (see MaxResJpeg), which takes
+     *                      several seconds.
      */
-    public abstract void setMaxResRaw(boolean want_max_res_raw, int remosaic_mode);
+    public abstract void setMaxResRaw(boolean want_max_res_raw, int remosaic_mode, boolean want_jpeg);
 
     /** Request a capture session compatible with high speed frame rates.
      *  This should be called only when the preview is paused or not yet started.

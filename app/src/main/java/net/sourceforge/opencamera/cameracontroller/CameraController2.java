@@ -21,6 +21,7 @@ import android.content.Context;
 import android.graphics.ImageFormat;
 import android.graphics.Point;
 import android.graphics.Rect;
+import android.util.Rational;
 import android.graphics.SurfaceTexture;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
@@ -40,6 +41,8 @@ import android.hardware.camera2.params.Capability;
 import android.hardware.camera2.params.DynamicRangeProfiles;
 import android.hardware.camera2.params.ExtensionSessionConfiguration;
 import android.hardware.camera2.params.MeteringRectangle;
+import android.hardware.camera2.params.ColorSpaceTransform;
+import android.hardware.camera2.params.BlackLevelPattern;
 import android.hardware.camera2.params.OutputConfiguration;
 import android.hardware.camera2.params.RggbChannelVector;
 import android.hardware.camera2.params.SessionConfiguration;
@@ -250,6 +253,7 @@ public class CameraController2 extends CameraController {
     private int max_res_raw_format; // ImageFormat.RAW10 or ImageFormat.RAW_SENSOR
     private boolean want_max_res_raw;
     private int max_res_remosaic_mode = MaxResRaw.REMOSAIC_AUTO;
+    private boolean max_res_want_jpeg; // whether to also develop a maximum resolution JPEG from the RAW
     private boolean max_res_raw_active; // whether imageReaderRaw is a maximum resolution reader (in which case we capture RAW only)
     private OnImageAvailableListener onImageAvailableListener;
     private OnRawImageAvailableListener onRawImageAvailableListener;
@@ -957,6 +961,9 @@ public class CameraController2 extends CameraController {
                     // animation for a photo having been taken comes from the JPEG.
                     // We don't do this for burst mode, as it would get too complicated trying to enforce an ordering...
                     pending_raw_image = createRawImage(dngCreator, image);
+                    if( max_res_raw_active && max_res_want_jpeg ) {
+                        startMaxResJpeg(pending_raw_image, capture_result);
+                    }
                 }
                 else if( burst_single_request ) {
                     pending_burst_images_raw.add(createRawImage(dngCreator, image));
@@ -3836,67 +3843,169 @@ public class CameraController2 extends CameraController {
         max_res_raw_format = ImageFormat.RAW_SENSOR;
         camera_features.supports_max_res_raw = false;
         camera_features.max_res_raw_size = null;
-        if( Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !camera_features.supports_raw || raw_size == null ) {
-            return;
+        StringBuilder status = new StringBuilder();
+        if( Build.VERSION.SDK_INT < Build.VERSION_CODES.S ) {
+            status.append("needs Android 12+");
         }
-        try {
-            boolean has_pixel_mode_key = false;
-            for(CaptureRequest.Key<?> key : characteristics.getAvailableCaptureRequestKeys()) {
-                if( CaptureRequest.SENSOR_PIXEL_MODE.getName().equals(key.getName()) ) {
-                    has_pixel_mode_key = true;
-                    break;
-                }
-            }
-            StreamConfigurationMap max_res_configs = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION);
-            Rect max_res_active_array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE_MAXIMUM_RESOLUTION);
-            if( MyDebug.LOG ) {
-                Log.d(TAG, "has_pixel_mode_key: " + has_pixel_mode_key);
-                Log.d(TAG, "max_res_configs: " + max_res_configs);
-                Log.d(TAG, "max_res_active_array: " + max_res_active_array);
-            }
-            if( !has_pixel_mode_key || max_res_configs == null || max_res_active_array == null ) {
-                return;
-            }
-            // prefer RAW_SENSOR if offered, otherwise RAW10 (which is all the Pixel 9 Pro offers)
-            int [] formats = new int[]{ ImageFormat.RAW_SENSOR, ImageFormat.RAW10 };
-            for(int format : formats) {
-                if( !max_res_configs.isOutputSupportedFor(format) )
-                    continue;
-                android.util.Size [] sizes = max_res_configs.getOutputSizes(format);
-                if( sizes == null )
-                    continue;
-                android.util.Size best = null;
-                for(android.util.Size size : sizes) {
-                    if( best == null || size.getWidth()*size.getHeight() > best.getWidth()*best.getHeight() ) {
-                        best = size;
+        else if( !camera_features.supports_raw || raw_size == null ) {
+            status.append("RAW not supported");
+        }
+        else {
+            try {
+                boolean has_pixel_mode_key = false;
+                for(CaptureRequest.Key<?> key : characteristics.getAvailableCaptureRequestKeys()) {
+                    if( CaptureRequest.SENSOR_PIXEL_MODE.getName().equals(key.getName()) ) {
+                        has_pixel_mode_key = true;
+                        break;
                     }
                 }
-                // only interesting if it's actually bigger than the normal RAW size
-                if( best != null && (long)best.getWidth()*best.getHeight() > (long)raw_size.getWidth()*raw_size.getHeight() ) {
-                    max_res_raw_size = best;
-                    max_res_raw_format = format;
-                    break;
+                StreamConfigurationMap max_res_configs = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION);
+                Rect max_res_active_array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE_MAXIMUM_RESOLUTION);
+                status.append("pixelModeKey=").append(has_pixel_mode_key);
+                status.append(", maxResMap=").append(max_res_configs != null);
+                status.append(", maxResActiveArray=").append(max_res_active_array != null ? max_res_active_array.width() + "x" + max_res_active_array.height() : "null");
+                status.append(", normalRaw=").append(raw_size.getWidth()).append("x").append(raw_size.getHeight());
+                if( has_pixel_mode_key && max_res_configs != null && max_res_active_array != null ) {
+                    // prefer RAW_SENSOR if offered, otherwise RAW10 (which is all the Pixel 9 Pro offers)
+                    int [] formats = new int[]{ ImageFormat.RAW_SENSOR, ImageFormat.RAW10 };
+                    for(int format : formats) {
+                        boolean supported = max_res_configs.isOutputSupportedFor(format);
+                        android.util.Size [] sizes = supported ? max_res_configs.getOutputSizes(format) : null;
+                        android.util.Size best = null;
+                        if( sizes != null ) {
+                            for(android.util.Size size : sizes) {
+                                if( best == null || size.getWidth()*size.getHeight() > best.getWidth()*best.getHeight() ) {
+                                    best = size;
+                                }
+                            }
+                        }
+                        status.append(", format ").append(format).append("=").append(best != null ? best.getWidth() + "x" + best.getHeight() : "none");
+                        // only interesting if it's actually bigger than the normal RAW size
+                        if( max_res_raw_size == null && best != null && (long)best.getWidth()*best.getHeight() > (long)raw_size.getWidth()*raw_size.getHeight() ) {
+                            max_res_raw_size = best;
+                            max_res_raw_format = format;
+                        }
+                    }
+                }
+            }
+            catch(Exception e) {
+                // e.g., IllegalArgumentException from getOutputSizes - just treat as not supported
+                MyDebug.logStackTrace(TAG, "exception checking max res raw support", e);
+                status.append(", exception ").append(e);
+                max_res_raw_size = null;
+            }
+        }
+        if( max_res_raw_size != null ) {
+            camera_features.supports_max_res_raw = true;
+            camera_features.max_res_raw_size = new CameraController.Size(max_res_raw_size.getWidth(), max_res_raw_size.getHeight());
+            status.insert(0, "supported (" + max_res_raw_size.getWidth() + "x" + max_res_raw_size.getHeight() + " format " + max_res_raw_format + "): ");
+        }
+        camera_features.max_res_raw_status = status.toString();
+        // always log this (not just in debug builds), so that it's available from logcat on release builds
+        Log.i(TAG, "max res raw for camera " + cameraIdS + ": " + camera_features.max_res_raw_status);
+    }
+
+    /** Starts developing a full resolution JPEG from the maximum resolution RAW image, on a background thread. When complete,
+     *  the JPEG is passed to the JPEG callback as for a normal photo.
+     */
+    private void startMaxResJpeg(final RawImage raw_image, CaptureResult capture_result) {
+        if( MyDebug.LOG )
+            Log.d(TAG, "startMaxResJpeg");
+        final MaxResJpeg.Params params = new MaxResJpeg.Params();
+        Integer cfa = characteristics.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT);
+        params.cfa = cfa != null ? cfa : 0;
+        Integer white_level = characteristics.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL);
+        if( white_level != null )
+            params.white_level = white_level;
+        BlackLevelPattern black_level_pattern = characteristics.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN);
+        if( black_level_pattern != null ) {
+            for(int y=0;y<2;y++) {
+                for(int x=0;x<2;x++) {
+                    params.black_level[y*2 + x] = black_level_pattern.getOffsetForIndex(x, y);
                 }
             }
         }
-        catch(Exception e) {
-            // e.g., IllegalArgumentException from getOutputSizes - just treat as not supported
-            MyDebug.logStackTrace(TAG, "exception checking max res raw support", e);
-            max_res_raw_size = null;
+        RggbChannelVector gains = capture_result.get(CaptureResult.COLOR_CORRECTION_GAINS);
+        if( gains != null ) {
+            params.wb_gains = new float[]{gains.getRed(), gains.getGreenEven(), gains.getGreenOdd(), gains.getBlue()};
         }
-        if( max_res_raw_size != null ) {
-            if( MyDebug.LOG )
-                Log.d(TAG, "max res raw supported: " + max_res_raw_size.getWidth() + " x " + max_res_raw_size.getHeight() + " format " + max_res_raw_format);
-            camera_features.supports_max_res_raw = true;
-            camera_features.max_res_raw_size = new CameraController.Size(max_res_raw_size.getWidth(), max_res_raw_size.getHeight());
+        else {
+            Log.e(TAG, "no COLOR_CORRECTION_GAINS in capture result");
+        }
+        ColorSpaceTransform transform = capture_result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM);
+        if( transform != null ) {
+            Rational [] elements = new Rational[9];
+            transform.copyElements(elements, 0);
+            for(int i=0;i<9;i++) {
+                params.ccm[i] = elements[i].floatValue();
+            }
+        }
+        else {
+            Log.e(TAG, "no COLOR_CORRECTION_TRANSFORM in capture result");
+        }
+        params.jpeg_quality = camera_settings.jpeg_quality;
+        params.exif_orientation = camera_settings.getExifOrientation();
+        final int width = max_res_raw_size.getWidth();
+        final int height = max_res_raw_size.getHeight();
+
+        Thread thread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                byte [] jpeg = null;
+                try {
+                    // n.b., this converts and caches the pixel data, so it's then reused when saving the DNG
+                    jpeg = MaxResJpeg.develop(raw_image.getConvertedPixels(), width, height, params);
+                }
+                catch(Throwable e) { // including OutOfMemoryError
+                    MyDebug.logStackTrace(TAG, "failed to develop max res JPEG", e);
+                }
+                final byte [] result = jpeg;
+                final Activity activity = (Activity)context;
+                activity.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        deliverMaxResJpeg(result);
+                    }
+                });
+            }
+        }, "MaxResJpegDevelop");
+        thread.start();
+    }
+
+    /** Called on the UI thread when the maximum resolution JPEG is ready (or null if it failed).
+     */
+    private void deliverMaxResJpeg(byte [] jpeg) {
+        if( MyDebug.LOG )
+            Log.d(TAG, "deliverMaxResJpeg: " + (jpeg == null ? "failed" : jpeg.length + " bytes"));
+        PictureCallback cb;
+        synchronized( background_camera_lock ) {
+            cb = picture_cb;
+            if( cb == null || !jpeg_todo ) {
+                // photo cancelled or camera released in the meantime
+                return;
+            }
+        }
+        if( jpeg != null ) {
+            cb.onPictureTaken(jpeg);
+        }
+        // if it failed, we still complete (so the RAW is saved)
+        if( onImageAvailableListener != null ) {
+            onImageAvailableListener.takePhotoCompleted(); // sets jpeg_todo to false, and checks whether all images are done
+        }
+        else {
+            synchronized( background_camera_lock ) {
+                jpeg_todo = false;
+            }
+            checkImagesCompleted();
         }
     }
 
     @Override
-    public void setMaxResRaw(boolean want_max_res_raw, int remosaic_mode) {
+    public void setMaxResRaw(boolean want_max_res_raw, int remosaic_mode, boolean want_jpeg) {
         if( MyDebug.LOG ) {
             Log.d(TAG, "setMaxResRaw: " + want_max_res_raw);
             Log.d(TAG, "remosaic_mode: " + remosaic_mode);
+            Log.d(TAG, "want_jpeg: " + want_jpeg);
         }
         if( camera == null ) {
             if( MyDebug.LOG )
@@ -3904,6 +4013,10 @@ public class CameraController2 extends CameraController {
             return;
         }
         this.max_res_remosaic_mode = remosaic_mode; // only used when saving, so can be changed at any time
+        if( this.want_max_res_raw != want_max_res_raw ) {
+            this.max_res_want_jpeg = want_jpeg; // setting changes with the session, but also applied below
+        }
+        this.max_res_want_jpeg = want_jpeg; // only used when taking photos
         if( this.want_max_res_raw == want_max_res_raw ) {
             return;
         }
@@ -7625,7 +7738,7 @@ public class CameraController2 extends CameraController {
                 return;
             }
             this.picture_cb = picture;
-            this.jpeg_todo = !max_res_raw_active; // maximum resolution mode only captures RAW
+            this.jpeg_todo = !max_res_raw_active || max_res_want_jpeg; // maximum resolution mode captures RAW, and a JPEG developed from it
             this.raw_todo = imageReaderRaw != null;
             this.done_all_captures = false;
             this.take_picture_error_cb = error;

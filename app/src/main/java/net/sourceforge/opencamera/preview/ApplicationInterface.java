@@ -189,6 +189,7 @@ public interface ApplicationInterface {
     RawPref getRawPref(); // whether to enable RAW photos
     int getMaxRawImages(); // see documentation of CameraController.setRaw(), corresponds to max_raw_images
     boolean getMaxResRawPref(); // whether to take RAW (only) photos at the camera's maximum resolution, see CameraController.setMaxResRaw(); only used if getRawPref() is not RAWPREF_JPEG_ONLY and the camera supports it
+    boolean getMaxResJpegPref(); // whether to also provide a JPEG at maximum resolution (developed from the RAW), see CameraController.setMaxResRaw(), corresponds to want_jpeg
     int getMaxResRemosaicPref(); // see CameraController.setMaxResRaw(), corresponds to remosaic_mode (one of MaxResRaw.REMOSAIC_*)
     boolean useCamera2DummyCaptureHack(); // whether to enable CameraController.setDummyCaptureHack() for Camera2 API
     boolean useCamera2FakeFlash(); // whether to enable CameraController.setUseCamera2FakeFlash() for Camera2 API
