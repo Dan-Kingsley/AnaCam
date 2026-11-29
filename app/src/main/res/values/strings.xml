@@ -460,9 +460,9 @@
 
     <string name="processing">Processing…</string>
 
-    <string name="preference_max_res_raw">Maximum resolution RAW</string>
-    <string name="preference_max_res_raw_summary">Take DNG (RAW) photos at the sensor\'s full resolution (e.g., 50MP on a Pixel 9 Pro), instead of the usual binned resolution. Requires RAW to be enabled, and only applies to standard photo mode. With "Standard and DNG (RAW)" a full resolution JPEG is also saved - the camera can\'t output JPEG at this resolution, so it\'s developed from the RAW data (basic processing, and takes several seconds). Files are large.</string>
-    <string name="preference_max_res_raw_unavailable">Not available for the current camera.</string>
+    <string name="preference_max_res">Maximum resolution</string>
+    <string name="preference_max_res_summary">Offer the sensor\'s full resolution (e.g., 50MP on a Pixel 9 Pro) under Camera resolution, and select it now. Photos taken at that resolution are saved as JPEG and/or DNG (RAW), depending on your RAW setting. The camera can\'t output JPEG at this resolution, so the JPEG is developed from the full resolution RAW data (basic processing, and it takes several seconds). Standard photo mode only. Files are large.</string>
+    <string name="preference_max_res_unavailable">Not available for the current camera.</string>
     <string name="preference_max_res_remosaic">Maximum resolution RAW remosaic</string>
     <string name="preference_max_res_remosaic_auto">Automatic</string>
     <string name="preference_max_res_remosaic_always">Always remosaic</string>

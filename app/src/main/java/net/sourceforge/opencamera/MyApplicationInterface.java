@@ -1883,19 +1883,19 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         return imageSaver.getMaxDNG();
     }
 
-    /** Whether to take RAW photos at the maximum resolution (e.g., 50MP on Pixel 9 Pro). This captures RAW (DNG) only,
-     *  and is only supported in standard photo mode.
+    /** Whether to offer the maximum resolution (e.g., 50MP on Pixel 9 Pro) as a camera resolution, if the camera supports it.
+     *  Only supported in standard photo mode.
      */
     @Override
     public boolean getMaxResRawPref() {
         if( !sharedPreferences.getBoolean(PreferenceKeys.MaxResRawPreferenceKey, false) )
             return false;
-        if( getPhotoMode() != PhotoMode.Standard )
+        if( main_activity.getPreview().isVideo() || isImageCaptureIntent() )
             return false;
-        return getRawPref() != RawPref.RAWPREF_JPEG_ONLY;
+        return getPhotoMode() == PhotoMode.Standard;
     }
 
-    /** Whether to also provide a JPEG at maximum resolution - i.e., unless in RAW only mode.
+    /** Whether to provide a JPEG at maximum resolution - i.e., unless in RAW only mode.
      */
     @Override
     public boolean getMaxResJpegPref() {

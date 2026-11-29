@@ -338,6 +338,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     private boolean supports_raw;
     private boolean supports_max_res_raw;
     private String max_res_raw_status;
+    private CameraController.Size max_res_raw_size;
     private float view_angle_x;
     private float view_angle_y;
     private Set<String> physical_camera_ids; // if non-null, this camera is part of a logical camera that exposes these physical camera IDs
@@ -1762,6 +1763,8 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         supports_jpeg_r = false;
         supports_raw = false;
         supports_max_res_raw = false;
+        max_res_raw_size = null;
+        max_res_raw_status = null;
         view_angle_x = 55.0f; // set a sensible default
         view_angle_y = 43.0f; // set a sensible default
         photo_sizes = null;
@@ -2299,7 +2302,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         else {
             camera_controller.setRaw(false, 0);
         }
-        camera_controller.setMaxResRaw(this.supports_max_res_raw && this.supports_raw && !is_extension && applicationInterface.getMaxResRawPref(), applicationInterface.getMaxResRemosaicPref(), applicationInterface.getMaxResJpegPref());
+        // n.b., this only takes effect if the maximum resolution picture size is selected
+        camera_controller.setMaxResRaw(this.supports_max_res_raw && !is_extension && applicationInterface.getMaxResRawPref(), applicationInterface.getMaxResRemosaicPref(),
+                applicationInterface.getMaxResJpegPref(), this.supports_raw && applicationInterface.getRawPref() != ApplicationInterface.RawPref.RAWPREF_JPEG_ONLY);
 
         setupBurstMode();
 
@@ -2567,6 +2572,16 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             this.minimum_focus_distance = camera_features.minimum_focus_distance;
             this.supports_face_detection = camera_features.supports_face_detection;
             this.photo_sizes = camera_features.picture_sizes;
+            this.max_res_raw_size = camera_features.max_res_raw_size;
+            if( !applicationInterface.getMaxResRawPref() ) {
+                // don't offer the maximum resolution, unless enabled in the settings (and supported for the current photo mode)
+                List<CameraController.Size> filtered_sizes = new ArrayList<>();
+                for(CameraController.Size size : photo_sizes) {
+                    if( !size.max_res )
+                        filtered_sizes.add(size);
+                }
+                this.photo_sizes = filtered_sizes;
+            }
             if( test_burst_resolution ) {
                 // this flag means we pretend the largest resolution doesn't support burst
                 CameraController.Size current_size = null;
@@ -7827,6 +7842,10 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
 
     /** Human readable explanation of whether (and why not) maximum resolution RAW is supported; may be null.
      */
+    public CameraController.Size getMaxResRawSize() {
+        return this.max_res_raw_size;
+    }
+
     public String getMaxResRawStatus() {
         return this.max_res_raw_status;
     }

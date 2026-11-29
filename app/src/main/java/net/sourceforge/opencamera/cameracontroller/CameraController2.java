@@ -253,7 +253,8 @@ public class CameraController2 extends CameraController {
     private int max_res_raw_format; // ImageFormat.RAW10 or ImageFormat.RAW_SENSOR
     private boolean want_max_res_raw;
     private int max_res_remosaic_mode = MaxResRaw.REMOSAIC_AUTO;
-    private boolean max_res_want_jpeg; // whether to also develop a maximum resolution JPEG from the RAW
+    private boolean max_res_want_jpeg; // whether to develop a maximum resolution JPEG from the RAW
+    private boolean max_res_want_dng; // whether to save the maximum resolution RAW as DNG
     private boolean max_res_raw_active; // whether imageReaderRaw is a maximum resolution reader (in which case we capture RAW only)
     private OnImageAvailableListener onImageAvailableListener;
     private OnRawImageAvailableListener onRawImageAvailableListener;
@@ -954,6 +955,12 @@ public class CameraController2 extends CameraController {
                     dngCreator.setLocation(camera_settings.location);
                 }
 
+                if( max_res_raw_active && !max_res_want_dng ) {
+                    // maximum resolution JPEG only: the RAW is only used to develop the JPEG, and then discarded
+                    startMaxResJpeg(createRawImage(dngCreator, image), capture_result, true);
+                    return;
+                }
+
                 if( n_burst_total == 1 && burst_type != BurstType.BURSTTYPE_CONTINUOUS ) {
                     // Rather than call onRawPictureTaken straight away, we set pending_raw_image so that
                     // it's called in checkImagesCompleted, to ensure the RAW callback is taken after the JPEG callback.
@@ -962,7 +969,7 @@ public class CameraController2 extends CameraController {
                     // We don't do this for burst mode, as it would get too complicated trying to enforce an ordering...
                     pending_raw_image = createRawImage(dngCreator, image);
                     if( max_res_raw_active && max_res_want_jpeg ) {
-                        startMaxResJpeg(pending_raw_image, capture_result);
+                        startMaxResJpeg(pending_raw_image, capture_result, false);
                     }
                 }
                 else if( burst_single_request ) {
@@ -2185,6 +2192,14 @@ public class CameraController2 extends CameraController {
         }
 
         setupMaxResRaw(camera_features);
+        if( camera_features.supports_max_res_raw ) {
+            // offer the maximum resolution as a picture size; the camera can only provide RAW at this resolution, so photos taken at
+            // this size are captured as maximum resolution RAW, with JPEG developed from that (see MaxResJpeg)
+            CameraController.Size max_res_size = new CameraController.Size(max_res_raw_size.getWidth(), max_res_raw_size.getHeight());
+            max_res_size.max_res = true;
+            max_res_size.supports_burst = false;
+            camera_features.picture_sizes.add(0, max_res_size);
+        }
 
         if( MyDebug.LOG ) {
             Log.d(TAG, "output_formats: " + Arrays.toString(configs.getOutputFormats()));
@@ -3908,7 +3923,7 @@ public class CameraController2 extends CameraController {
     /** Starts developing a full resolution JPEG from the maximum resolution RAW image, on a background thread. When complete,
      *  the JPEG is passed to the JPEG callback as for a normal photo.
      */
-    private void startMaxResJpeg(final RawImage raw_image, CaptureResult capture_result) {
+    private void startMaxResJpeg(final RawImage raw_image, CaptureResult capture_result, final boolean discard_raw) {
         if( MyDebug.LOG )
             Log.d(TAG, "startMaxResJpeg");
         final MaxResJpeg.Params params = new MaxResJpeg.Params();
@@ -3960,6 +3975,18 @@ public class CameraController2 extends CameraController {
                     MyDebug.logStackTrace(TAG, "failed to develop max res JPEG", e);
                 }
                 final byte [] result = jpeg;
+                if( discard_raw ) {
+                    // not wanted as a DNG, so free it now (it's a lot of memory), and don't wait for it to be saved
+                    try {
+                        raw_image.close();
+                    }
+                    catch(Exception e) {
+                        MyDebug.logStackTrace(TAG, "failed to close raw image", e);
+                    }
+                    synchronized( background_camera_lock ) {
+                        raw_todo = false;
+                    }
+                }
                 final Activity activity = (Activity)context;
                 activity.runOnUiThread(new Runnable() {
                     @Override
@@ -4001,7 +4028,7 @@ public class CameraController2 extends CameraController {
     }
 
     @Override
-    public void setMaxResRaw(boolean want_max_res_raw, int remosaic_mode, boolean want_jpeg) {
+    public void setMaxResRaw(boolean want_max_res_raw, int remosaic_mode, boolean want_jpeg, boolean want_dng) {
         if( MyDebug.LOG ) {
             Log.d(TAG, "setMaxResRaw: " + want_max_res_raw);
             Log.d(TAG, "remosaic_mode: " + remosaic_mode);
@@ -4013,10 +4040,8 @@ public class CameraController2 extends CameraController {
             return;
         }
         this.max_res_remosaic_mode = remosaic_mode; // only used when saving, so can be changed at any time
-        if( this.want_max_res_raw != want_max_res_raw ) {
-            this.max_res_want_jpeg = want_jpeg; // setting changes with the session, but also applied below
-        }
         this.max_res_want_jpeg = want_jpeg; // only used when taking photos
+        this.max_res_want_dng = want_dng;
         if( this.want_max_res_raw == want_max_res_raw ) {
             return;
         }
@@ -4347,7 +4372,14 @@ public class CameraController2 extends CameraController {
             throw new RuntimeException(); // throw as RuntimeException, as this is a programming error
         }
         // maxImages only needs to be 2, as we always read the JPEG data and close the image straight away in the imageReader
-        imageReader = ImageReader.newInstance(picture_width, picture_height, Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && want_jpeg_r ? ImageFormat.JPEG_R : ImageFormat.JPEG, 2);
+        // Is the maximum resolution picture size selected? If so, we capture RAW at maximum resolution, and the JPEG (if wanted)
+        // is developed from that, so we don't use the JPEG reader (and the sensor can't output JPEG at this size anyway).
+        boolean max_res_selected = want_max_res_raw && max_res_raw_size != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                !previewIsVideoMode && picture_width == max_res_raw_size.getWidth() && picture_height == max_res_raw_size.getHeight();
+        int jpeg_width = max_res_selected ? Math.min(picture_width, 640) : picture_width;
+        int jpeg_height = max_res_selected ? Math.min(picture_height, 480) : picture_height;
+        // maxImages only needs to be 2, as we always read the JPEG data and close the image straight away in the imageReader
+        imageReader = ImageReader.newInstance(jpeg_width, jpeg_height, Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && want_jpeg_r ? ImageFormat.JPEG_R : ImageFormat.JPEG, 2);
         //imageReader = ImageReader.newInstance(picture_width, picture_height, ImageFormat.YUV_420_888, 2);
         if( MyDebug.LOG ) {
             Log.d(TAG, "created new imageReader: " + imageReader);
@@ -4358,18 +4390,18 @@ public class CameraController2 extends CameraController {
         // using the same handler/thread.
         imageReader.setOnImageAvailableListener(onImageAvailableListener = new OnImageAvailableListener(), null);
         max_res_raw_active = false;
-        if( want_raw && raw_size != null && !previewIsVideoMode  ) {
+        if( max_res_selected ) {
+            // images are very large (60-100MB each), so limit how many we hold
+            int max_images = Math.max(1, Math.min(max_raw_images, 2));
+            imageReaderRaw = ImageReader.newInstance(max_res_raw_size.getWidth(), max_res_raw_size.getHeight(), max_res_raw_format, max_images);
+            max_res_raw_active = true;
+        }
+        else if( want_raw && raw_size != null && !previewIsVideoMode  ) {
             // unlike the JPEG imageReader, we can't read the data and close the image straight away, so we need to allow a larger
             // value for maxImages
-            if( want_max_res_raw && max_res_raw_size != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ) {
-                // images are very large (60-100MB each), so limit how many we hold
-                int max_images = Math.max(1, Math.min(max_raw_images, 2));
-                imageReaderRaw = ImageReader.newInstance(max_res_raw_size.getWidth(), max_res_raw_size.getHeight(), max_res_raw_format, max_images);
-                max_res_raw_active = true;
-            }
-            else {
-                imageReaderRaw = ImageReader.newInstance(raw_size.getWidth(), raw_size.getHeight(), ImageFormat.RAW_SENSOR, max_raw_images);
-            }
+            imageReaderRaw = ImageReader.newInstance(raw_size.getWidth(), raw_size.getHeight(), ImageFormat.RAW_SENSOR, max_raw_images);
+        }
+        if( imageReaderRaw != null ) {
             if( MyDebug.LOG ) {
                 Log.d(TAG, "created new imageReaderRaw: " + imageReaderRaw);
                 Log.d(TAG, "imageReaderRaw surface: " + imageReaderRaw.getSurface().toString());
@@ -4378,7 +4410,7 @@ public class CameraController2 extends CameraController {
             imageReaderRaw.setOnImageAvailableListener(onRawImageAvailableListener = new OnRawImageAvailableListener(), null);
         }
     }
-    
+
     private void clearPending() {
         if( MyDebug.LOG )
             Log.d(TAG, "clearPending");

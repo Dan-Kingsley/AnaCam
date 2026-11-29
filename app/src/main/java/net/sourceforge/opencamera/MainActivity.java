@@ -2696,6 +2696,10 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         bundle.putBoolean("supports_raw", this.preview.supportsRaw());
         bundle.putBoolean("supports_max_res_raw", this.preview.supportsMaxResRaw());
         bundle.putString("max_res_raw_status", this.preview.getMaxResRawStatus());
+        if( this.preview.getMaxResRawSize() != null ) {
+            bundle.putInt("max_res_raw_width", this.preview.getMaxResRawSize().width);
+            bundle.putInt("max_res_raw_height", this.preview.getMaxResRawSize().height);
+        }
         bundle.putBoolean("supports_burst_raw", this.supportsBurstRaw());
         bundle.putBoolean("supports_optimise_focus_latency", this.supportsOptimiseFocusLatency());
         bundle.putBoolean("supports_preshots", this.supportsPreShots());

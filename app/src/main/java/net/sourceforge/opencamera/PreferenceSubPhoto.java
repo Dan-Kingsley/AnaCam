@@ -134,15 +134,32 @@ public class PreferenceSubPhoto extends PreferenceSubScreen {
             final boolean supports_max_res_raw = bundle.getBoolean("supports_max_res_raw");
             PreferenceGroup pg = (PreferenceGroup)this.findPreference("preferences_root");
             if( !supports_raw || Build.VERSION.SDK_INT < Build.VERSION_CODES.S ) {
-                pg.removePreference(findPreference("preference_max_res_raw"));
+                pg.removePreference(findPreference("preference_max_res"));
                 pg.removePreference(findPreference("preference_max_res_remosaic"));
             }
-            else if( !supports_max_res_raw ) {
+            else if( supports_max_res_raw ) {
+                final int max_res_width = bundle.getInt("max_res_raw_width");
+                final int max_res_height = bundle.getInt("max_res_raw_height");
+                findPreference("preference_max_res").setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
+                    @Override
+                    public boolean onPreferenceChange(Preference preference, Object newValue) {
+                        if( MyDebug.LOG )
+                            Log.d(TAG, "clicked max res: " + newValue);
+                        if( Boolean.TRUE.equals(newValue) && max_res_width > 0 && max_res_height > 0 && getActivity() instanceof MainActivity ) {
+                            // select the maximum resolution as the camera resolution, so that the user gets it straight away
+                            // (they can still choose a lower one from "Camera resolution")
+                            ((MainActivity)getActivity()).getApplicationInterface().setCameraResolutionPref(max_res_width, max_res_height);
+                        }
+                        return true;
+                    }
+                });
+            }
+            else {
                 // keep the option visible (but disabled), explaining why it isn't available for this camera
-                Preference pref = findPreference("preference_max_res_raw");
+                Preference pref = findPreference("preference_max_res");
                 pref.setEnabled(false);
                 String status = bundle.getString("max_res_raw_status");
-                pref.setSummary(getString(R.string.preference_max_res_raw_unavailable) + (status != null ? "\n" + status : ""));
+                pref.setSummary(getString(R.string.preference_max_res_unavailable) + (status != null ? "\n" + status : ""));
                 pg.removePreference(findPreference("preference_max_res_remosaic"));
             }
         }

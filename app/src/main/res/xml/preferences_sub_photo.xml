@@ -57,9 +57,9 @@
 
     <!--  if we move this to another PreferenceGroup, we should update code to remove this Preference -->
     <SwitchPreference
-        android:key="preference_max_res_raw"
-        android:title="@string/preference_max_res_raw"
-        android:summary="@string/preference_max_res_raw_summary"
+        android:key="preference_max_res"
+        android:title="@string/preference_max_res"
+        android:summary="@string/preference_max_res_summary"
         android:defaultValue="false"
         />
 

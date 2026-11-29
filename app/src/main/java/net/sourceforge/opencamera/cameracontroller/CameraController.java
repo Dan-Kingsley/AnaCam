@@ -205,6 +205,7 @@ public abstract class CameraController {
         public final int width;
         public final int height;
         public boolean supports_burst; // for photo
+        public boolean max_res; // for photo: whether this is the sensor's maximum resolution mode (e.g., 50MP on Pixel 9 Pro), which is only available via maximum resolution RAW capture
         public List<Integer> supported_extensions; // for photo and preview: if non-null, list of supported camera vendor extensions
         final List<int[]> fps_ranges; // for video
         public final boolean high_speed; // for video
@@ -551,15 +552,18 @@ public abstract class CameraController {
      */
     public abstract void setRaw(boolean want_raw, int max_raw_images);
 
-    /** Sets whether RAW photos should be taken at the camera's maximum resolution (only applies if
-     *  setRaw(true, ...) is also set, and CameraFeatures.supports_max_res_raw). In this mode, only RAW (DNG)
-     *  is captured, not JPEG. As for setRaw(), this must be called before the capture session is created.
+    /** Sets whether photos can be taken at the camera's maximum resolution (CameraFeatures.supports_max_res_raw).
+     *  This only takes effect if the picture size set by setPictureSize() is the maximum resolution one (the
+     *  Size with max_res set); then the photo is captured as RAW at maximum resolution, from which the JPEG and/or
+     *  DNG is produced. Doesn't require setRaw(true, ...). As for setRaw(), this must be called before the capture
+     *  session is created.
      * @param remosaic_mode One of MaxResRaw.REMOSAIC_*.
-     * @param want_jpeg     Whether to also provide a JPEG, at the same (maximum) resolution. The camera can't output JPEG
+     * @param want_jpeg     Whether to provide a JPEG, at the same (maximum) resolution. The camera can't output JPEG
      *                      at maximum resolution, so this is developed from the RAW data (see MaxResJpeg), which takes
      *                      several seconds.
+     * @param want_dng      Whether to provide the RAW (DNG) image.
      */
-    public abstract void setMaxResRaw(boolean want_max_res_raw, int remosaic_mode, boolean want_jpeg);
+    public abstract void setMaxResRaw(boolean want_max_res_raw, int remosaic_mode, boolean want_jpeg, boolean want_dng);
 
     /** Request a capture session compatible with high speed frame rates.
      *  This should be called only when the preview is paused or not yet started.
