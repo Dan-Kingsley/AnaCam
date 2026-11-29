@@ -193,6 +193,8 @@ public class PopupView extends LinearLayout {
             final List<MyApplicationInterface.PhotoMode> photo_mode_values = new ArrayList<>();
             photo_modes.add( getResources().getString(use_expanded_menu ? R.string.photo_mode_standard_full : R.string.photo_mode_standard) );
             photo_mode_values.add( MyApplicationInterface.PhotoMode.Standard );
+            photo_modes.add( getResources().getString(use_expanded_menu ? R.string.photo_mode_anamorphic_full : R.string.photo_mode_anamorphic) );
+            photo_mode_values.add( MyApplicationInterface.PhotoMode.Anamorphic );
             if( main_activity.supportsNoiseReduction() ) {
                 photo_modes.add(getResources().getString(use_expanded_menu ? R.string.photo_mode_noise_reduction_full : R.string.photo_mode_noise_reduction));
                 photo_mode_values.add(MyApplicationInterface.PhotoMode.NoiseReduction);
@@ -247,8 +249,10 @@ public class PopupView extends LinearLayout {
             }
             else if( photo_modes.size() > 1 ) {
                 String current_mode = null;
+                // n.b., use getSelectedPhotoMode(), as getPhotoMode() reports Anamorphic mode as Standard
+                MyApplicationInterface.PhotoMode selected_photo_mode = main_activity.getApplicationInterface().getSelectedPhotoMode();
                 for(int i=0;i<photo_modes.size() && current_mode==null;i++) {
-                    if( photo_mode_values.get(i) == photo_mode ) {
+                    if( photo_mode_values.get(i) == selected_photo_mode ) {
                         current_mode = photo_modes.get(i);
                     }
                 }
@@ -1111,6 +1115,9 @@ public class PopupView extends LinearLayout {
                 case Standard:
                     toast_message = getResources().getString(R.string.photo_mode_standard_full);
                     break;
+                case Anamorphic:
+                    toast_message = getResources().getString(R.string.photo_mode_anamorphic_full);
+                    break;
                 case ExpoBracketing:
                     toast_message = getResources().getString(R.string.photo_mode_expo_bracketing_full);
                     break;
@@ -1147,6 +1154,9 @@ public class PopupView extends LinearLayout {
             switch (new_photo_mode) {
                 case Standard:
                     editor.putString(PreferenceKeys.PhotoModePreferenceKey, "preference_photo_mode_std");
+                    break;
+                case Anamorphic:
+                    editor.putString(PreferenceKeys.PhotoModePreferenceKey, "preference_photo_mode_anamorphic");
                     break;
                 case DRO:
                     editor.putString(PreferenceKeys.PhotoModePreferenceKey, "preference_photo_mode_dro");

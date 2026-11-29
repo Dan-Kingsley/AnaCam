@@ -77,6 +77,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         FastBurst,
         NoiseReduction,
         Panorama,
+        Anamorphic, // standard photos, with anamorphic desqueeze. n.b., getPhotoMode() returns Standard for this (as it behaves as Standard in all other respects); use getSelectedPhotoMode() to distinguish
         // camera vendor extensions:
         X_Auto,
         X_HDR,
@@ -1777,6 +1778,27 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         return PhotoMode.Standard;
     }
 
+    /** Like getPhotoMode(), but returns PhotoMode.Anamorphic if the user selected Anamorphic mode (getPhotoMode()
+     *  returns PhotoMode.Standard in that case, as photos behave as standard photos in all other respects).
+     */
+    public PhotoMode getSelectedPhotoMode() {
+        if( isAnamorphicMode() )
+            return PhotoMode.Anamorphic;
+        return getPhotoMode();
+    }
+
+    /** Whether the user selected Anamorphic photo mode.
+     */
+    public boolean isAnamorphicMode() {
+        return sharedPreferences.getString(PreferenceKeys.PhotoModePreferenceKey, "preference_photo_mode_std").equals("preference_photo_mode_anamorphic");
+    }
+
+    /** Returns the anamorphic desqueeze factor to apply to photos (1.0f if not in Anamorphic mode).
+     */
+    public float getAnamorphicDesqueezeFactor() {
+        return main_activity.getPreview().getAnamorphicDesqueezeFactor();
+    }
+
     @Override
     public boolean getJpegRPref() {
         if( sharedPreferences.getString(PreferenceKeys.ImageFormatPreferenceKey, "preference_image_format_jpeg").equals("preference_image_format_jpeg_r") ) {
@@ -1888,7 +1910,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
      */
     @Override
     public boolean getMaxResRawPref() {
-        if( !sharedPreferences.getBoolean(PreferenceKeys.MaxResRawPreferenceKey, false) )
+        if( !sharedPreferences.getBoolean(PreferenceKeys.MaxResRawPreferenceKey, true) )
             return false;
         if( main_activity.getPreview().isVideo() || isImageCaptureIntent() )
             return false;
@@ -3453,12 +3475,7 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         // I have received crashes where camera_controller was null - could perhaps happen if this thread was running just as the camera is closing?
         boolean is_front_facing = main_activity.getPreview().getCameraController() != null && (main_activity.getPreview().getCameraController().getFacing() == CameraController.Facing.FACING_FRONT);
         boolean mirror = is_front_facing && sharedPreferences.getString(PreferenceKeys.FrontCameraMirrorKey, "preference_front_camera_mirror_no").equals("preference_front_camera_mirror_photo");
-        float anamorphic_desqueeze_factor = 1.0f;
-        String anamorphic_pref = sharedPreferences.getString(PreferenceKeys.AnamorphicDesqueezePreferenceKey, "preference_anamorphic_desqueeze_off");
-        switch( anamorphic_pref ) {
-            case "preference_anamorphic_desqueeze_1_33": anamorphic_desqueeze_factor = 1.33f; break;
-            case "preference_anamorphic_desqueeze_1_55": anamorphic_desqueeze_factor = 1.55f; break;
-        }
+        float anamorphic_desqueeze_factor = getAnamorphicDesqueezeFactor();
         String preference_stamp = this.getStampPref();
         String preference_textstamp = this.getTextStampPref();
         int font_size = getTextStampFontSizePref();
@@ -3774,13 +3791,8 @@ public class MyApplicationInterface extends BasicApplicationInterface {
         // (It wouldn't be a huge problem if we did start from _1, but it would be inconsistent with the naming
         // of images where images.size() > 1 (e.g., expo bracketing mode) where we also start from _0.)
         int suffix_offset = force_suffix ? (n_capture_images_raw-1) : 0;
-        float anamorphic_desqueeze_factor = 1.0f;
+        float anamorphic_desqueeze_factor = getAnamorphicDesqueezeFactor();
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(main_activity);
-        String anamorphic_pref = sharedPreferences.getString(PreferenceKeys.AnamorphicDesqueezePreferenceKey, "preference_anamorphic_desqueeze_off");
-        switch( anamorphic_pref ) {
-            case "preference_anamorphic_desqueeze_1_33": anamorphic_desqueeze_factor = 1.33f; break;
-            case "preference_anamorphic_desqueeze_1_55": anamorphic_desqueeze_factor = 1.55f; break;
-        }
         boolean success = imageSaver.saveImageRaw(do_in_background, force_suffix, suffix_offset, raw_image, current_date, anamorphic_desqueeze_factor);
 
         if( MyDebug.LOG )
@@ -3796,13 +3808,8 @@ public class MyApplicationInterface extends BasicApplicationInterface {
 
         boolean do_in_background = saveInBackground(false);
 
-        float anamorphic_desqueeze_factor = 1.0f;
+        float anamorphic_desqueeze_factor = getAnamorphicDesqueezeFactor();
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(main_activity);
-        String anamorphic_pref = sharedPreferences.getString(PreferenceKeys.AnamorphicDesqueezePreferenceKey, "preference_anamorphic_desqueeze_off");
-        switch( anamorphic_pref ) {
-            case "preference_anamorphic_desqueeze_1_33": anamorphic_desqueeze_factor = 1.33f; break;
-            case "preference_anamorphic_desqueeze_1_55": anamorphic_desqueeze_factor = 1.55f; break;
-        }
 
         // currently we don't ever do post processing with RAW burst images, so just save them all
         boolean success = true;

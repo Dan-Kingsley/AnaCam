@@ -402,5 +402,4 @@ public class PreferenceKeys {
 
     public static final String AnamorphicDesqueezePreferenceKey = "preference_anamorphic_desqueeze";
 
-    public static final String ShowAnamorphicDesqueezePreferenceKey = "preference_show_anamorphic_desqueeze";
 }

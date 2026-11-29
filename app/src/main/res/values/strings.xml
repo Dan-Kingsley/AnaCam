@@ -792,6 +792,8 @@
 
     <string name="photo_mode_panorama">Pano</string> <!-- keep short, as this shows in the popup menu; probably shouldn't be translated? -->
     <string name="photo_mode_panorama_full">Panorama</string>
+    <string name="photo_mode_anamorphic">Anamorphic</string> <!-- keep short, as this shows in the popup menu -->
+    <string name="photo_mode_anamorphic_full">Anamorphic</string>
 
     <string name="preference_screen_remote_control">Bluetooth LE remote control…</string>
     <string name="preference_enable_remote">Enable Bluetooth LE remote control</string>

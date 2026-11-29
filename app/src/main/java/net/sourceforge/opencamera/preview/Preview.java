@@ -1224,12 +1224,13 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
 
     public float getAnamorphicDesqueezeFactor() {
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(getContext());
-        String value = sharedPreferences.getString(PreferenceKeys.AnamorphicDesqueezePreferenceKey, "preference_anamorphic_desqueeze_off");
-        switch( value ) {
-            case "preference_anamorphic_desqueeze_1_33": return 1.33f;
-            case "preference_anamorphic_desqueeze_1_55": return 1.55f;
-            default: return 1.0f;
+        if( !sharedPreferences.getString(PreferenceKeys.PhotoModePreferenceKey, "preference_photo_mode_std").equals("preference_photo_mode_anamorphic") ) {
+            return 1.0f; // only applies in Anamorphic photo mode
         }
+        String value = sharedPreferences.getString(PreferenceKeys.AnamorphicDesqueezePreferenceKey, "preference_anamorphic_desqueeze_1_33");
+        if( value.equals("preference_anamorphic_desqueeze_1_55") )
+            return 1.55f;
+        return 1.33f; // default (including legacy "off" value, as this is no longer a separate option)
     }
 
     public void updateAnamorphicDesqueeze() {
