@@ -66,7 +66,9 @@ public class MaxResJpeg {
         long start_time = System.currentTimeMillis();
 
         // lookup tables: raw value -> normalised, black subtracted, white balanced value, for each position in the 2x2 cell
-        final float [][] lut = new float[4][65536];
+        // (sized to the white level, so they stay in the CPU cache; larger values are clamped)
+        final int lut_len = (int)Math.max(2.0f, Math.min(65535.0f, Math.ceil(params.white_level))) + 1;
+        final float [][] lut = new float[4][lut_len];
         for(int pos=0;pos<4;pos++) {
             float black = params.black_level[pos];
             float range = Math.max(1.0f, params.white_level - black);
@@ -78,7 +80,7 @@ public class MaxResJpeg {
                 gain = params.wb_gains[3];
             else // the two green gains are normally equal
                 gain = 0.5f * (params.wb_gains[1] + params.wb_gains[2]);
-            for(int v=0;v<65536;v++) {
+            for(int v=0;v<lut_len;v++) {
                 float f = (v - black) / range * gain;
                 lut[pos][v] = f < 0.0f ? 0.0f : f;
             }
@@ -149,73 +151,113 @@ public class MaxResJpeg {
         return jpeg;
     }
 
-    private static int reflect(int i, int n) {
-        // reflecting by one pixel (rather than clamping) keeps the Bayer colour of neighbours consistent
-        if( i < 0 )
-            return -i;
-        if( i >= n )
-            return 2 * (n - 1) - i;
-        return i;
+    /** Reads a row of 16 bit samples (reflecting row indices at the top/bottom edges), clamping to the LUT size.
+     */
+    private static void readRow(ShortBuffer src, int width, int height, int y, short [] row) {
+        if( y < 0 )
+            y = -y;
+        else if( y >= height )
+            y = 2 * (height - 1) - y;
+        src.position(y * width);
+        src.get(row, 0, width);
     }
 
     private static void developRows(ShortBuffer src, int width, int height, int [] pattern, float [][] lut, byte [] tone, int tone_size, float [] ccm, Bitmap bitmap, int y_start, int y_end) {
         final int band_rows = 16;
-        int [] out = new int[band_rows * width];
+        final int lut_max = lut[0].length - 1;
+        final int [] out = new int[band_rows * width];
         final float m0 = ccm[0], m1 = ccm[1], m2 = ccm[2], m3 = ccm[3], m4 = ccm[4], m5 = ccm[5], m6 = ccm[6], m7 = ccm[7], m8 = ccm[8];
         final float tone_scale = tone_size;
+        // 3 rows of source data, rotated as we go
+        short [] row_m = new short[width];
+        short [] row_c = new short[width];
+        short [] row_p = new short[width];
+        // for each position in the 2x2 cell: kind 0 = green with red horizontal neighbours, 1 = green with blue horizontal
+        // neighbours, 2 = red, 3 = blue
+        final int [] kind = new int[4];
+        for(int pos=0;pos<4;pos++) {
+            int colour = pattern[pos];
+            if( colour == COLOUR_G ) {
+                int horizontal_pos = (pos & 2) + ((pos + 1) & 1);
+                kind[pos] = pattern[horizontal_pos] == COLOUR_R ? 0 : 1;
+            }
+            else {
+                kind[pos] = colour == COLOUR_R ? 2 : 3;
+            }
+        }
+        final float [] lut0 = lut[0], lut1 = lut[1], lut2 = lut[2], lut3 = lut[3];
+        final float [][] lut_by_pos = new float[][]{ lut0, lut1, lut2, lut3 };
+        readRow(src, width, height, y_start - 1, row_m);
+        readRow(src, width, height, y_start, row_c);
         for(int by=y_start;by<y_end;by+=band_rows) {
             int rows = Math.min(band_rows, y_end - by);
             for(int r=0;r<rows;r++) {
                 int y = by + r;
-                int ym = reflect(y - 1, height) * width;
-                int yp = reflect(y + 1, height) * width;
-                int y0 = y * width;
+                readRow(src, width, height, y + 1, row_p);
                 int row_pos = (y & 1) * 2;
                 int row_pos_n = ((y + 1) & 1) * 2; // position row of the vertical neighbours
+                int out_base = r * width;
                 for(int x=0;x<width;x++) {
-                    int xm = reflect(x - 1, width);
-                    int xp = reflect(x + 1, width);
+                    // reflect at the left/right edges (reflecting by one keeps the Bayer colour of neighbours consistent)
+                    int xm = x > 0 ? x - 1 : 1;
+                    int xp = x < width - 1 ? x + 1 : width - 2;
                     int pos = row_pos + (x & 1);
                     int pos_h = row_pos + ((x + 1) & 1); // horizontal neighbours' position
                     int pos_v = row_pos_n + (x & 1); // vertical neighbours' position
                     int pos_d = row_pos_n + ((x + 1) & 1); // diagonal neighbours' position
-                    float centre = lut[pos][src.get(y0 + x) & 0xFFFF];
-                    float horiz = 0.5f * (lut[pos_h][src.get(y0 + xm) & 0xFFFF] + lut[pos_h][src.get(y0 + xp) & 0xFFFF]);
-                    float vert = 0.5f * (lut[pos_v][src.get(ym + x) & 0xFFFF] + lut[pos_v][src.get(yp + x) & 0xFFFF]);
+                    float [] l = lut_by_pos[pos];
+                    float [] lh = lut_by_pos[pos_h];
+                    float [] lv = lut_by_pos[pos_v];
+                    int c = row_c[x] & 0xFFFF;
+                    int hl = row_c[xm] & 0xFFFF;
+                    int hr = row_c[xp] & 0xFFFF;
+                    int vu = row_m[x] & 0xFFFF;
+                    int vd = row_p[x] & 0xFFFF;
+                    float centre = l[c > lut_max ? lut_max : c];
+                    float horiz = 0.5f * (lh[hl > lut_max ? lut_max : hl] + lh[hr > lut_max ? lut_max : hr]);
+                    float vert = 0.5f * (lv[vu > lut_max ? lut_max : vu] + lv[vd > lut_max ? lut_max : vd]);
                     float rr, gg, bb;
-                    int colour = pattern[pos];
-                    if( colour == COLOUR_G ) {
-                        gg = centre;
-                        if( pattern[pos_h] == COLOUR_R ) {
+                    switch( kind[pos] ) {
+                        case 0: // green, red horizontally and blue vertically
+                            gg = centre;
                             rr = horiz;
                             bb = vert;
-                        }
-                        else {
+                            break;
+                        case 1: // green, blue horizontally and red vertically
+                            gg = centre;
                             bb = horiz;
                             rr = vert;
+                            break;
+                        default: {
+                            float [] ld = lut_by_pos[pos_d];
+                            int d0 = row_m[xm] & 0xFFFF, d1 = row_m[xp] & 0xFFFF, d2 = row_p[xm] & 0xFFFF, d3 = row_p[xp] & 0xFFFF;
+                            float diag = 0.25f * (ld[d0 > lut_max ? lut_max : d0] + ld[d1 > lut_max ? lut_max : d1]
+                                    + ld[d2 > lut_max ? lut_max : d2] + ld[d3 > lut_max ? lut_max : d3]);
+                            gg = 0.5f * (horiz + vert);
+                            if( kind[pos] == 2 ) {
+                                rr = centre;
+                                bb = diag;
+                            }
+                            else {
+                                bb = centre;
+                                rr = diag;
+                            }
+                            break;
                         }
                     }
-                    else {
-                        float diag = 0.25f * (lut[pos_d][src.get(ym + xm) & 0xFFFF] + lut[pos_d][src.get(ym + xp) & 0xFFFF]
-                                + lut[pos_d][src.get(yp + xm) & 0xFFFF] + lut[pos_d][src.get(yp + xp) & 0xFFFF]);
-                        gg = 0.5f * (horiz + vert);
-                        if( colour == COLOUR_R ) {
-                            rr = centre;
-                            bb = diag;
-                        }
-                        else {
-                            bb = centre;
-                            rr = diag;
-                        }
-                    }
-                    float lr = m0 * rr + m1 * gg + m2 * bb;
-                    float lg = m3 * rr + m4 * gg + m5 * bb;
-                    float lb = m6 * rr + m7 * gg + m8 * bb;
-                    int ir = (int)(Math.min(1.0f, Math.max(0.0f, lr)) * tone_scale + 0.5f);
-                    int ig = (int)(Math.min(1.0f, Math.max(0.0f, lg)) * tone_scale + 0.5f);
-                    int ib = (int)(Math.min(1.0f, Math.max(0.0f, lb)) * tone_scale + 0.5f);
-                    out[r * width + x] = 0xFF000000 | ((tone[ir] & 0xFF) << 16) | ((tone[ig] & 0xFF) << 8) | (tone[ib] & 0xFF);
+                    int ir = (int)((m0 * rr + m1 * gg + m2 * bb) * tone_scale + 0.5f);
+                    int ig = (int)((m3 * rr + m4 * gg + m5 * bb) * tone_scale + 0.5f);
+                    int ib = (int)((m6 * rr + m7 * gg + m8 * bb) * tone_scale + 0.5f);
+                    ir = ir < 0 ? 0 : (ir > tone_size ? tone_size : ir);
+                    ig = ig < 0 ? 0 : (ig > tone_size ? tone_size : ig);
+                    ib = ib < 0 ? 0 : (ib > tone_size ? tone_size : ib);
+                    out[out_base + x] = 0xFF000000 | ((tone[ir] & 0xFF) << 16) | ((tone[ig] & 0xFF) << 8) | (tone[ib] & 0xFF);
                 }
+                // rotate the rows
+                short [] tmp = row_m;
+                row_m = row_c;
+                row_c = row_p;
+                row_p = tmp;
             }
             synchronized( bitmap ) {
                 bitmap.setPixels(out, 0, width, 0, by, width, rows);

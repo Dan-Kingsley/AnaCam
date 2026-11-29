@@ -256,6 +256,11 @@ public class CameraController2 extends CameraController {
     private boolean max_res_want_jpeg; // whether to develop a maximum resolution JPEG from the RAW
     private boolean max_res_want_dng; // whether to save the maximum resolution RAW as DNG
     private CameraCharacteristics max_res_request_characteristics; // characteristics of the logical camera (which capture requests are sent to)
+    // On the Pixel 9 Pro, the telephoto and ultrawide lenses only offer maximum resolution via a paired physical camera (same
+    // focal length, different ID) - if so, max_res_physical_id is that ID, and max_res_characteristics its characteristics. Both null if
+    // the selected lens (or the default lens) offers maximum resolution itself.
+    private String max_res_physical_id;
+    private CameraCharacteristics max_res_characteristics;
     private boolean max_res_raw_active; // whether imageReaderRaw is a maximum resolution reader (in which case we capture RAW only)
     private OnImageAvailableListener onImageAvailableListener;
     private OnRawImageAvailableListener onRawImageAvailableListener;
@@ -949,16 +954,22 @@ public class CameraController2 extends CameraController {
                     Log.d(TAG, "now have all info to process raw image");
                     Log.d(TAG, "image timestamp: " + image.getTimestamp());
                 }
-                dngCreator = new DngCreator(characteristics, capture_result);
-                // set fields
-                dngCreator.setOrientation(camera_settings.getExifOrientation());
-                if( camera_settings.location != null ) {
-                    dngCreator.setLocation(camera_settings.location);
+                if( max_res_raw_active ) {
+                    // DngCreator can't write maximum resolution images (see createRawImage())
+                    dngCreator = null;
+                }
+                else {
+                    dngCreator = new DngCreator(characteristics, capture_result);
+                    // set fields
+                    dngCreator.setOrientation(camera_settings.getExifOrientation());
+                    if( camera_settings.location != null ) {
+                        dngCreator.setLocation(camera_settings.location);
+                    }
                 }
 
                 if( max_res_raw_active && !max_res_want_dng ) {
                     // maximum resolution JPEG only: the RAW is only used to develop the JPEG, and then discarded
-                    startMaxResJpeg(createRawImage(dngCreator, image), capture_result, true);
+                    startMaxResJpeg(createRawImage(dngCreator, image, capture_result), capture_result, true);
                     return;
                 }
 
@@ -968,13 +979,13 @@ public class CameraController2 extends CameraController {
                     // This isn't required, but can give an appearance of better performance to the user, as the thumbnail
                     // animation for a photo having been taken comes from the JPEG.
                     // We don't do this for burst mode, as it would get too complicated trying to enforce an ordering...
-                    pending_raw_image = createRawImage(dngCreator, image);
+                    pending_raw_image = createRawImage(dngCreator, image, capture_result);
                     if( max_res_raw_active && max_res_want_jpeg ) {
                         startMaxResJpeg(pending_raw_image, capture_result, false);
                     }
                 }
                 else if( burst_single_request ) {
-                    pending_burst_images_raw.add(createRawImage(dngCreator, image));
+                    pending_burst_images_raw.add(createRawImage(dngCreator, image, capture_result));
                     if( MyDebug.LOG ) {
                         Log.d(TAG, "pending_burst_images_raw size is now: " + pending_burst_images_raw.size());
                     }
@@ -1008,7 +1019,7 @@ public class CameraController2 extends CameraController {
                     picture_cb.onRawBurstPictureTaken(single_burst_complete_images);
                 }
                 else if( !burst_single_request ) {
-                    picture_cb.onRawPictureTaken(createRawImage(dngCreator, image));
+                    picture_cb.onRawPictureTaken(createRawImage(dngCreator, image, capture_result));
                 }
 
                 synchronized( background_camera_lock ) {
@@ -3883,9 +3894,11 @@ public class CameraController2 extends CameraController {
             List<OutputConfiguration> outputs = new ArrayList<>();
             OutputConfiguration preview_config = new OutputConfiguration(preview_surface);
             OutputConfiguration raw_config = new OutputConfiguration(raw_reader.getSurface());
-            if( cameraIdSPhysical != null ) {
-                preview_config.setPhysicalCameraId(cameraIdSPhysical);
-                raw_config.setPhysicalCameraId(cameraIdSPhysical);
+            // as when creating the real session, all streams use the same physical camera (the lens, or its pair)
+            String physical_id = max_res_physical_id != null ? max_res_physical_id : cameraIdSPhysical;
+            if( physical_id != null ) {
+                preview_config.setPhysicalCameraId(physical_id);
+                raw_config.setPhysicalCameraId(physical_id);
             }
             outputs.add(preview_config);
             outputs.add(raw_config);
@@ -3923,11 +3936,74 @@ public class CameraController2 extends CameraController {
         }
     }
 
+    /** The result of looking for maximum resolution RAW support.
+     */
+    private static class MaxResRawInfo {
+        final android.util.Size size;
+        final int format;
+
+        MaxResRawInfo(android.util.Size size, int format) {
+            this.size = size;
+            this.format = format;
+        }
+    }
+
+    /** Returns the largest size, from the normal and "high resolution" output sizes, for the format (or null).
+     *  (Some maximum resolution sizes, such as 8064x6048 on the Pixel 9 Pro's telephoto, are only reported as high resolution sizes.)
+     */
+    @RequiresApi(api = Build.VERSION_CODES.S)
+    private static android.util.Size largestSize(StreamConfigurationMap map, int format) {
+        if( !map.isOutputSupportedFor(format) )
+            return null;
+        android.util.Size best = null;
+        android.util.Size [] [] size_lists = new android.util.Size[][]{ map.getOutputSizes(format), map.getHighResolutionOutputSizes(format) };
+        for(android.util.Size [] sizes : size_lists) {
+            if( sizes == null )
+                continue;
+            for(android.util.Size size : sizes) {
+                if( best == null || size.getWidth()*size.getHeight() > best.getWidth()*best.getHeight() ) {
+                    best = size;
+                }
+            }
+        }
+        return best;
+    }
+
+    /** Looks for maximum resolution RAW support for the camera with the supplied characteristics.
+     *  Capture requests are sent to the logical camera, so SENSOR_PIXEL_MODE is accepted if it's a request key of either.
+     * @param min_pixels Only sizes with more pixels than this are of interest.
+     */
+    @RequiresApi(api = Build.VERSION_CODES.S)
+    private MaxResRawInfo queryMaxResRaw(CameraCharacteristics chars, CameraCharacteristics logical_characteristics, long min_pixels, StringBuilder status) {
+        boolean has_pixel_mode_key = hasPixelModeKey(chars) || hasPixelModeKey(logical_characteristics);
+        StreamConfigurationMap max_res_configs = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION);
+        Rect max_res_active_array = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE_MAXIMUM_RESOLUTION);
+        status.append("[pixelModeKey=").append(has_pixel_mode_key);
+        status.append(", maxResMap=").append(max_res_configs != null);
+        status.append(", maxResActiveArray=").append(max_res_active_array != null ? max_res_active_array.width() + "x" + max_res_active_array.height() : "null");
+        MaxResRawInfo result = null;
+        if( has_pixel_mode_key && max_res_configs != null && max_res_active_array != null ) {
+            // prefer RAW_SENSOR if offered, otherwise RAW10 (which is all the Pixel 9 Pro offers)
+            int [] formats = new int[]{ ImageFormat.RAW_SENSOR, ImageFormat.RAW10 };
+            for(int format : formats) {
+                android.util.Size best = largestSize(max_res_configs, format);
+                status.append(", format ").append(format).append("=").append(best != null ? best.getWidth() + "x" + best.getHeight() : "none");
+                if( result == null && best != null && (long)best.getWidth()*best.getHeight() > min_pixels ) {
+                    result = new MaxResRawInfo(best, format);
+                }
+            }
+        }
+        status.append("]");
+        return result;
+    }
+
     private void setupMaxResRaw(CameraFeatures camera_features, CameraCharacteristics logical_characteristics) {
         // n.b., if a specific lens (physical camera) is selected, "characteristics" are those of the physical camera, but capture
-        // requests (including SENSOR_PIXEL_MODE) are sent to the logical camera - so check the keys against both, and use the logical
-        // camera's characteristics when setting up requests
+        // requests (including SENSOR_PIXEL_MODE) are sent to the logical camera - so we use the logical camera's characteristics when
+        // setting up requests
         max_res_request_characteristics = logical_characteristics;
+        max_res_physical_id = null;
+        max_res_characteristics = null;
         max_res_raw_size = null;
         max_res_raw_format = ImageFormat.RAW_SENSOR;
         camera_features.supports_max_res_raw = false;
@@ -3941,50 +4017,58 @@ public class CameraController2 extends CameraController {
         }
         else {
             try {
-                boolean has_pixel_mode_key = hasPixelModeKey(characteristics) || hasPixelModeKey(logical_characteristics);
-                StreamConfigurationMap max_res_configs = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION);
-                Rect max_res_active_array = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE_MAXIMUM_RESOLUTION);
-                status.append("pixelModeKey=").append(has_pixel_mode_key);
-                status.append(", maxResMap=").append(max_res_configs != null);
-                status.append(", maxResActiveArray=").append(max_res_active_array != null ? max_res_active_array.width() + "x" + max_res_active_array.height() : "null");
-                status.append(", normalRaw=").append(raw_size.getWidth()).append("x").append(raw_size.getHeight());
-                if( has_pixel_mode_key && max_res_configs != null && max_res_active_array != null ) {
-                    // prefer RAW_SENSOR if offered, otherwise RAW10 (which is all the Pixel 9 Pro offers)
-                    int [] formats = new int[]{ ImageFormat.RAW_SENSOR, ImageFormat.RAW10 };
-                    for(int format : formats) {
-                        boolean supported = max_res_configs.isOutputSupportedFor(format);
-                        android.util.Size [] sizes = supported ? max_res_configs.getOutputSizes(format) : null;
-                        android.util.Size best = null;
-                        if( sizes != null ) {
-                            for(android.util.Size size : sizes) {
-                                if( best == null || size.getWidth()*size.getHeight() > best.getWidth()*best.getHeight() ) {
-                                    best = size;
-                                }
-                            }
-                        }
-                        status.append(", format ").append(format).append("=").append(best != null ? best.getWidth() + "x" + best.getHeight() : "none");
-                        // only interesting if it's actually bigger than the normal RAW size
-                        if( max_res_raw_size == null && best != null && (long)best.getWidth()*best.getHeight() > (long)raw_size.getWidth()*raw_size.getHeight() ) {
-                            max_res_raw_size = best;
-                            max_res_raw_format = format;
+                long normal_pixels = (long)raw_size.getWidth()*raw_size.getHeight();
+                status.append("normalRaw=").append(raw_size.getWidth()).append("x").append(raw_size.getHeight()).append(" ");
+                MaxResRawInfo info = queryMaxResRaw(characteristics, logical_characteristics, normal_pixels, status);
+                if( info == null && cameraIdSPhysical != null ) {
+                    // This lens doesn't offer maximum resolution itself. The Pixel 9 Pro's telephoto and ultrawide lenses have a paired
+                    // physical camera with the same focal length that does, so look for that.
+                    float [] focal_lengths = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+                    float focal_length = focal_lengths != null && focal_lengths.length > 0 ? focal_lengths[0] : -1.0f;
+                    CameraManager manager = (CameraManager)context.getSystemService(Context.CAMERA_SERVICE);
+                    for(String id : logical_characteristics.getPhysicalCameraIds()) {
+                        if( id.equals(cameraIdSPhysical) || focal_length <= 0.0f )
+                            continue;
+                        CameraCharacteristics pair_characteristics = manager.getCameraCharacteristics(id);
+                        float [] pair_focal_lengths = pair_characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+                        if( pair_focal_lengths == null || pair_focal_lengths.length == 0 || Math.abs(pair_focal_lengths[0] - focal_length) > 0.01f )
+                            continue;
+                        status.append(" pair ").append(id).append(" ");
+                        MaxResRawInfo pair_info = queryMaxResRaw(pair_characteristics, logical_characteristics, normal_pixels, status);
+                        if( pair_info != null ) {
+                            info = pair_info;
+                            max_res_physical_id = id;
+                            max_res_characteristics = pair_characteristics;
+                            break;
                         }
                     }
-                    if( max_res_raw_size != null && cameraIdSPhysical != null ) {
+                }
+                if( info != null ) {
+                    max_res_raw_size = info.size;
+                    max_res_raw_format = info.format;
+                    if( cameraIdSPhysical != null ) {
                         // For a specific lens, the stream is for a physical camera of the logical camera, so ask the camera whether it can
                         // do this. (We don't need to do this for the default lens, which is known to work.)
                         Boolean session_supported = isMaxResSessionSupported();
-                        status.append(", lens ").append(cameraIdSPhysical).append(" session supported=").append(session_supported);
+                        status.append(", lens ").append(cameraIdSPhysical);
+                        if( max_res_physical_id != null )
+                            status.append(" using paired camera ").append(max_res_physical_id);
+                        status.append(" session supported=").append(session_supported);
                         if( Boolean.FALSE.equals(session_supported) ) {
                             max_res_raw_size = null;
+                            max_res_physical_id = null;
+                            max_res_characteristics = null;
                         }
                     }
                 }
             }
             catch(Exception e) {
-                // e.g., IllegalArgumentException from getOutputSizes - just treat as not supported
+                // e.g., CameraAccessException or IllegalArgumentException - just treat as not supported
                 MyDebug.logStackTrace(TAG, "exception checking max res raw support", e);
                 status.append(", exception ").append(e);
                 max_res_raw_size = null;
+                max_res_physical_id = null;
+                max_res_characteristics = null;
             }
         }
         if( max_res_raw_size != null ) {
@@ -3994,7 +4078,72 @@ public class CameraController2 extends CameraController {
         }
         camera_features.max_res_raw_status = status.toString();
         // always log this (not just in debug builds), so that it's available from logcat on release builds
-        Log.i(TAG, "max res raw for camera " + cameraIdS + ": " + camera_features.max_res_raw_status);
+        Log.i(TAG, "max res raw for camera " + cameraIdS + " lens " + cameraIdSPhysical + ": " + camera_features.max_res_raw_status);
+        if( Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && logical_characteristics != null ) {
+            logMaxResDiagnostics(logical_characteristics);
+        }
+    }
+
+    /** The physical camera that the (maximum resolution) streams should use: normally the selected lens, but for
+     *  maximum resolution it may be a paired camera, see max_res_physical_id.
+     */
+    private String getStreamPhysicalCameraId() {
+        if( max_res_raw_active && max_res_physical_id != null )
+            return max_res_physical_id;
+        return cameraIdSPhysical;
+    }
+
+    /** The characteristics to use for RAW images (colour filter arrangement, black level, etc), which are those of the camera the
+     *  RAW is read from.
+     */
+    private CameraCharacteristics getRawCharacteristics() {
+        if( max_res_raw_active && max_res_characteristics != null )
+            return max_res_characteristics;
+        return characteristics;
+    }
+
+    /** Logs (to logcat, in all builds) what the app can see of each physical camera, for diagnosing max resolution support.
+     */
+    @RequiresApi(api = Build.VERSION_CODES.S)
+    private void logMaxResDiagnostics(CameraCharacteristics logical_characteristics) {
+        try {
+            CameraManager manager = (CameraManager)context.getSystemService(Context.CAMERA_SERVICE);
+            for(String id : logical_characteristics.getPhysicalCameraIds()) {
+                StringBuilder sb = new StringBuilder("physical camera " + id + ":");
+                try {
+                    CameraCharacteristics c = manager.getCameraCharacteristics(id);
+                    float [] focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+                    sb.append(" focal=").append(focal != null && focal.length > 0 ? focal[0] : -1);
+                    android.util.SizeF phys_size = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+                    sb.append(" sensor=").append(phys_size);
+                    android.util.Size pixel_array = c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE);
+                    sb.append(" pixelArray=").append(pixel_array);
+                    android.util.Size pixel_array_max = c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE_MAXIMUM_RESOLUTION);
+                    sb.append(" pixelArrayMaxRes=").append(pixel_array_max);
+                    sb.append(" pixelModeKey=").append(hasPixelModeKey(c));
+                    StreamConfigurationMap m = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION);
+                    if( m == null ) {
+                        sb.append(" maxResMap=null");
+                    }
+                    else {
+                        sb.append(" maxResFormats=").append(Arrays.toString(m.getOutputFormats()));
+                        for(int format : new int[]{ ImageFormat.RAW_SENSOR, ImageFormat.RAW10 }) {
+                            android.util.Size [] sizes = m.getOutputSizes(format);
+                            sb.append(" fmt").append(format).append("=").append(sizes == null ? "null" : Arrays.toString(sizes));
+                            android.util.Size [] high_res_sizes = m.getHighResolutionOutputSizes(format);
+                            sb.append(" fmt").append(format).append("HighRes=").append(high_res_sizes == null ? "null" : Arrays.toString(high_res_sizes));
+                        }
+                    }
+                }
+                catch(Exception e) {
+                    sb.append(" exception ").append(e);
+                }
+                Log.i(TAG, "max res diag: " + sb);
+            }
+        }
+        catch(Exception e) {
+            Log.w(TAG, "max res diag failed: " + e);
+        }
     }
 
     /** Starts developing a full resolution JPEG from the maximum resolution RAW image, on a background thread. When complete,
@@ -4004,12 +4153,13 @@ public class CameraController2 extends CameraController {
         if( MyDebug.LOG )
             Log.d(TAG, "startMaxResJpeg");
         final MaxResJpeg.Params params = new MaxResJpeg.Params();
-        Integer cfa = characteristics.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT);
+        CameraCharacteristics raw_characteristics = getRawCharacteristics();
+        Integer cfa = raw_characteristics.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT);
         params.cfa = cfa != null ? cfa : 0;
-        Integer white_level = characteristics.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL);
+        Integer white_level = raw_characteristics.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL);
         if( white_level != null )
             params.white_level = white_level;
-        BlackLevelPattern black_level_pattern = characteristics.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN);
+        BlackLevelPattern black_level_pattern = raw_characteristics.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN);
         if( black_level_pattern != null ) {
             for(int y=0;y<2;y++) {
                 for(int x=0;x<2;x++) {
@@ -4138,10 +4288,14 @@ public class CameraController2 extends CameraController {
 
     /** Creates the RawImage for the supplied image, taking into account whether we're in maximum resolution mode.
      */
-    private RawImage createRawImage(DngCreator dngCreator, Image image) {
+    private RawImage createRawImage(DngCreator dngCreator, Image image, CaptureResult capture_result) {
         if( max_res_raw_active ) {
-            Integer cfa = characteristics.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT);
-            return new RawImage(dngCreator, image, true, cfa != null ? cfa : 0, max_res_remosaic_mode);
+            // DngCreator can't write maximum resolution images, so we write the DNG ourselves
+            CameraCharacteristics raw_characteristics = getRawCharacteristics();
+            Integer cfa = raw_characteristics.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT);
+            int cfa_value = cfa != null ? cfa : 0;
+            MaxResDng.Metadata metadata = new MaxResDng.Metadata(raw_characteristics, capture_result, cfa_value, camera_settings.getExifOrientation(), camera_settings.location);
+            return new RawImage(image, cfa_value, max_res_remosaic_mode, metadata);
         }
         return new RawImage(dngCreator, image);
     }
@@ -4158,13 +4312,14 @@ public class CameraController2 extends CameraController {
         // active array, so need to rescale from the default one. (Zoom is handled by CONTROL_ZOOM_RATIO.)
         // n.b., the request is sent to the logical camera, so these are the logical camera's arrays (even if a specific lens is selected)
         CameraCharacteristics request_characteristics = max_res_request_characteristics != null ? max_res_request_characteristics : characteristics;
-        if( cameraIdSPhysical != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ) {
+        final String stream_physical_id = getStreamPhysicalCameraId();
+        if( stream_physical_id != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ) {
             // also request maximum resolution for the physical camera, if it can be set separately
             List<CaptureRequest.Key<?>> physical_keys = request_characteristics.getAvailablePhysicalCameraRequestKeys();
             if( physical_keys != null ) {
                 for(CaptureRequest.Key<?> key : physical_keys) {
                     if( CaptureRequest.SENSOR_PIXEL_MODE.getName().equals(key.getName()) ) {
-                        stillBuilder.setPhysicalCameraKey(CaptureRequest.SENSOR_PIXEL_MODE, CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION, cameraIdSPhysical);
+                        stillBuilder.setPhysicalCameraKey(CaptureRequest.SENSOR_PIXEL_MODE, CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION, stream_physical_id);
                         break;
                     }
                 }
@@ -5612,8 +5767,12 @@ public class CameraController2 extends CameraController {
         List<OutputConfiguration> outputs = new ArrayList<>();
         for(Surface surface : surfaces) {
             OutputConfiguration config = new OutputConfiguration(surface);
-            if( cameraIdSPhysical != null ) {
-                config.setPhysicalCameraId(cameraIdSPhysical);
+            // For maximum resolution, all the streams have to use the same physical camera, which may be the selected lens'
+            // paired camera (see max_res_physical_id). (The camera doesn't support a session with a preview from the selected
+            // lens and a maximum resolution stream from its pair.)
+            String stream_physical_id = getStreamPhysicalCameraId();
+            if( stream_physical_id != null ) {
+                config.setPhysicalCameraId(stream_physical_id);
             }
             // On Galaxy S24+ at least, we seem to get Ultra HDR photos even without setting DynamicRangeProfiles.HLG10
             // furthermore, calling setDynamicRangeProfile with HLG10 gives photos with much lower saturation, so have

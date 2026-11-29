@@ -21,6 +21,7 @@ public class RawImage {
     private final boolean max_res; // whether this is a maximum resolution image that needs converting (see MaxResRaw)
     private final int cfa;
     private final int remosaic_mode;
+    private MaxResDng.Metadata dng_metadata; // for maximum resolution images, which we write ourselves (DngCreator can't)
     private ByteBuffer converted_pixels; // cached result of MaxResRaw.convert(), so we only do it once if used for both JPEG and DNG
 
     public RawImage(DngCreator dngCreator, Image image) {
@@ -38,6 +39,14 @@ public class RawImage {
         this.max_res = max_res;
         this.cfa = cfa;
         this.remosaic_mode = remosaic_mode;
+    }
+
+    /** Constructor for maximum resolution images. DngCreator can't write images of this size (it only accepts the dimensions of
+     *  the camera's normal pixel array), so the DNG is written by MaxResDng, using the supplied metadata.
+     */
+    public RawImage(Image image, int cfa, int remosaic_mode, MaxResDng.Metadata dng_metadata) {
+        this(null, image, true, cfa, remosaic_mode);
+        this.dng_metadata = dng_metadata;
     }
 
     /** For maximum resolution images only: returns the tightly packed 16-bit Bayer pixel data (remosaiced if
@@ -74,7 +83,12 @@ public class RawImage {
                     MyDebug.logStackTrace(TAG, "failed to convert max res RAW image", e);
                     throw new IOException();
                 }
-                dngCreator.writeByteBuffer(dngOutput, new Size(image.getWidth(), image.getHeight()), pixels.duplicate(), 0);
+                if( dng_metadata != null ) {
+                    MaxResDng.write(dngOutput, pixels, image.getWidth(), image.getHeight(), dng_metadata);
+                }
+                else {
+                    dngCreator.writeByteBuffer(dngOutput, new Size(image.getWidth(), image.getHeight()), pixels.duplicate(), 0);
+                }
             }
             else {
                 dngCreator.writeImage(dngOutput, image);
@@ -102,6 +116,7 @@ public class RawImage {
             Log.d(TAG, "close");
         converted_pixels = null;
         image.close();
-        dngCreator.close();
+        if( dngCreator != null )
+            dngCreator.close();
     }
 }

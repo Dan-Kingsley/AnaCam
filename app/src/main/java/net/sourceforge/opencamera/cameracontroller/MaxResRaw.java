@@ -134,36 +134,59 @@ public class MaxResRaw {
     }
 
     /** Heuristic: returns true if the data looks like quad-Bayer rather than standard Bayer.
-     *  In a quad-Bayer mosaic, horizontally neighbouring pixels within a 2x2 block are the same
-     *  colour (so very similar) whilst neighbours across a block boundary differ; in a standard
-     *  Bayer mosaic, all horizontal neighbours are different colours.
+     *  <p>
+     *  Raw sensor data always has a strong imbalance between the colour channels (before white balance, green is much
+     *  brighter than red, which is brighter than blue). In a standard Bayer mosaic, that imbalance shows up between the
+     *  pixel positions in each 2x2 cell, so the average value at the 4 positions of a 2x2 cell differ. In a quad-Bayer
+     *  mosaic, each colour is a 2x2 block, so the 4 positions of a 2x2 cell average out to the same, but the averages
+     *  over the 4 blocks of a 4x4 tile differ instead. This doesn't depend on the scene having detail or colour.
      */
     static boolean looksLikeQuadBayer(ByteBuffer buf, boolean is_raw10, int width, int height, int row_stride) {
-        final int sample_rows = 128;
-        final int sample_cols = Math.min(width - 4, 2048) & ~3;
+        final int sample_rows = 256;
+        final int sample_cols = Math.min(width - 8, 2048) & ~3;
         if( sample_cols < 16 || height < sample_rows + 8 )
             return false;
         int y0 = ((height - sample_rows) / 2) & ~3;
         int x0 = ((width - sample_cols) / 2) & ~3;
-        long sum_within = 0; // pairs (x, x+1) with x even
-        long sum_across = 0; // pairs (x+1, x+2) with x even
+        long [] sums = new long[16]; // by (y%4)*4 + (x%4)
+        long [] counts = new long[16];
         for(int y=y0;y<y0+sample_rows;y++) {
             int row_offset = y * row_stride;
-            int prev = rawSample(is_raw10, buf, row_offset, x0);
-            for(int x=x0+1;x<x0+sample_cols;x++) {
-                int cur = rawSample(is_raw10, buf, row_offset, x);
-                int diff = Math.abs(cur - prev);
-                if( ((x - 1) & 1) == 0 )
-                    sum_within += diff;
-                else
-                    sum_across += diff;
-                prev = cur;
+            int row_index = (y & 3) * 4;
+            for(int x=x0;x<x0+sample_cols;x++) {
+                int index = row_index + (x & 3);
+                sums[index] += rawSample(is_raw10, buf, row_offset, x);
+                counts[index]++;
             }
         }
-        double ratio = sum_across == 0 ? 1.0 : (double)sum_within / (double)sum_across;
+        double [] means = new double[16];
+        for(int i=0;i<16;i++)
+            means[i] = counts[i] > 0 ? sums[i] / (double)counts[i] : 0.0;
+        // spread of the means of the 4 positions of a 2x2 cell (Bayer), and of the 4 2x2 blocks of a 4x4 tile (quad)
+        double [] bayer = new double[4];
+        double [] quad = new double[4];
+        for(int y=0;y<4;y++) {
+            for(int x=0;x<4;x++) {
+                bayer[(y & 1) * 2 + (x & 1)] += means[y * 4 + x] / 4.0;
+                quad[(y >> 1) * 2 + (x >> 1)] += means[y * 4 + x] / 4.0;
+            }
+        }
+        double bayer_spread = spread(bayer);
+        double quad_spread = spread(quad);
         if( MyDebug.LOG )
-            Log.d(TAG, "quad bayer test: within=" + sum_within + " across=" + sum_across + " ratio=" + ratio);
-        return ratio < 0.75;
+            Log.d(TAG, "quad bayer test: bayer_spread=" + bayer_spread + " quad_spread=" + quad_spread + " means=" + java.util.Arrays.toString(means));
+        // require a clear difference, and some actual imbalance between the channels
+        return quad_spread > 3.0 * bayer_spread && quad_spread > 1.0;
+    }
+
+    private static double spread(double [] values) {
+        double mean = 0.0;
+        for(double v : values)
+            mean += v / values.length;
+        double sum = 0.0;
+        for(double v : values)
+            sum += (v - mean) * (v - mean);
+        return sum / values.length;
     }
 
     /** Converts a maximum resolution RAW10 or RAW_SENSOR image into a tightly packed, little

@@ -346,6 +346,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
     private List<CameraController.Size> supported_preview_sizes;
 
     private List<CameraController.Size> photo_sizes;
+    private List<CameraController.Size> photo_sizes_all; // includes the maximum resolution size, even if it's currently not offered (see photo_sizes)
     private ApplicationInterface.CameraResolutionConstraints photo_size_constraints;
     private int current_size_index = -1; // this is an index into the sizes array, or -1 if sizes not yet set
 
@@ -2573,6 +2574,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
             this.minimum_focus_distance = camera_features.minimum_focus_distance;
             this.supports_face_detection = camera_features.supports_face_detection;
             this.photo_sizes = camera_features.picture_sizes;
+            this.photo_sizes_all = camera_features.picture_sizes;
             this.max_res_raw_size = camera_features.max_res_raw_size;
             if( !applicationInterface.getMaxResRawPref() ) {
                 // don't offer the maximum resolution, unless enabled in the settings (and supported for the current photo mode)
@@ -3140,6 +3142,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 }
             }
             current_size_index = -1;
+            boolean keep_saved_resolution = false;
             photo_size_constraints = new ApplicationInterface.CameraResolutionConstraints();
             Pair<Integer, Integer> resolution = applicationInterface.getCameraResolutionPref(photo_size_constraints);
             if( resolution != null ) {
@@ -3157,6 +3160,15 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                 if( current_size_index == -1 ) {
                     if( MyDebug.LOG )
                         Log.e(TAG, "failed to find valid size");
+                    // If the saved resolution is the maximum resolution, which isn't currently offered (e.g., because the current
+                    // photo mode doesn't support it), we use another resolution for now, but shouldn't forget the saved resolution
+                    if( photo_sizes_all != null ) {
+                        for(CameraController.Size size : photo_sizes_all) {
+                            if( size.max_res && size.width == resolution_w && size.height == resolution_h ) {
+                                keep_saved_resolution = true;
+                            }
+                        }
+                    }
                 }
             }
 
@@ -3193,7 +3205,9 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
                         Log.d(TAG, "Current size index " + current_size_index + ": " + current_size.width + ", " + current_size.height);
 
                     // now save, so it's available for PreferenceActivity
-                    applicationInterface.setCameraResolutionPref(current_size.width, current_size.height);
+                    if( !keep_saved_resolution ) {
+                        applicationInterface.setCameraResolutionPref(current_size.width, current_size.height);
+                    }
 
                     // check against constraints
                     // we intentionally do this after calling applicationInterface.setCameraResolutionPref() (as the constraints are
