@@ -3110,6 +3110,10 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         if( MyDebug.LOG ) {
             Log.d(TAG, "updateForSettings: time after init speech and location: " + (System.currentTimeMillis() - debug_time));
         }
+        // the photo mode (Anamorphic or not) or the desqueeze factor may have changed, so make sure the preview's size and transform
+        // are updated (this is what un-stretches the preview when leaving Anamorphic mode)
+        preview.updateAnamorphicDesqueeze();
+
         if( toast_message != null )
             block_startup_toast = true;
         if( !update_camera ) {

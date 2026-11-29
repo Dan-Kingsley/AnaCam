@@ -1200,6 +1200,7 @@ public class PopupView extends LinearLayout {
                     break;
             }
             editor.apply();
+            main_activity.getPreview().updateAnamorphicDesqueeze(); // photo mode may have changed to or from Anamorphic
 
             boolean done_dialog = false;
             if( new_photo_mode == MyApplicationInterface.PhotoMode.HDR ) {
