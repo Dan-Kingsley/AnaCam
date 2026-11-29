@@ -889,7 +889,7 @@ public class CameraController1 extends CameraController {
     }
 
     @Override
-    public void setMaxResRaw(boolean want_max_res_raw, int remosaic_mode, boolean want_jpeg, boolean want_dng) {
+    public void setMaxResRaw(boolean want_max_res_raw, int remosaic_mode, boolean want_jpeg, boolean want_dng, float desqueeze, int merge_mode) {
         // not supported for old camera API
     }
 

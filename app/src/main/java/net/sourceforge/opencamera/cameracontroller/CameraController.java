@@ -562,8 +562,10 @@ public abstract class CameraController {
      *                      at maximum resolution, so this is developed from the RAW data (see MaxResJpeg), which takes
      *                      several seconds.
      * @param want_dng      Whether to provide the RAW (DNG) image.
+     * @param desqueeze     Anamorphic desqueeze factor to apply (1.0f for none).
+     * @param merge_mode    One of MaxResJob.MERGE_*: how the frames of a burst are combined (for HDR, noise reduction, DRO), or MERGE_NONE to save them separately.
      */
-    public abstract void setMaxResRaw(boolean want_max_res_raw, int remosaic_mode, boolean want_jpeg, boolean want_dng);
+    public abstract void setMaxResRaw(boolean want_max_res_raw, int remosaic_mode, boolean want_jpeg, boolean want_dng, float desqueeze, int merge_mode);
 
     /** Request a capture session compatible with high speed frame rates.
      *  This should be called only when the preview is paused or not yet started.

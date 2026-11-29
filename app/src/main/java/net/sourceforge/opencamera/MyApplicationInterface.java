@@ -13,6 +13,7 @@ import java.util.Timer;
 import java.util.TimerTask;
 
 import net.sourceforge.opencamera.cameracontroller.CameraController;
+import net.sourceforge.opencamera.cameracontroller.MaxResJob;
 import net.sourceforge.opencamera.cameracontroller.MaxResRaw;
 import net.sourceforge.opencamera.cameracontroller.RawImage;
 import net.sourceforge.opencamera.preview.ApplicationInterface;
@@ -1914,7 +1915,35 @@ public class MyApplicationInterface extends BasicApplicationInterface {
             return false;
         if( main_activity.getPreview().isVideo() || isImageCaptureIntent() )
             return false;
-        return getPhotoMode() == PhotoMode.Standard;
+        switch( getPhotoMode() ) {
+            case Standard: // (also Anamorphic)
+            case DRO:
+            case HDR:
+            case NoiseReduction:
+            case ExpoBracketing:
+            case FocusBracketing:
+            case FastBurst:
+                return true;
+            default:
+                // panorama (stitched from many frames, which can't be done at this resolution), and camera vendor extensions
+                return false;
+        }
+    }
+
+    /** How the frames of a maximum resolution photo are combined.
+     */
+    @Override
+    public int getMaxResMergeMode() {
+        switch( getPhotoMode() ) {
+            case HDR:
+                return MaxResJob.MERGE_HDR;
+            case NoiseReduction:
+                return MaxResJob.MERGE_NR;
+            case DRO:
+                return MaxResJob.MERGE_DRO;
+            default:
+                return MaxResJob.MERGE_NONE;
+        }
     }
 
     /** Once per camera/lens, returns true, so that when the maximum resolution is enabled, it's selected for every lens (not just

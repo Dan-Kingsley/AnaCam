@@ -400,6 +400,11 @@ public abstract class BasicApplicationInterface implements ApplicationInterface 
     }
 
     @Override
+    public int getMaxResMergeMode() {
+        return 0;
+    }
+
+    @Override
     public boolean getMaxResJpegPref() {
         return false;
     }

@@ -1,7 +1,10 @@
 package net.sourceforge.opencamera.cameracontroller;
 
 import net.sourceforge.opencamera.HDRProcessor;
+import net.sourceforge.opencamera.MaxResQueue;
+import net.sourceforge.opencamera.MaxResService;
 import net.sourceforge.opencamera.MyDebug;
+import net.sourceforge.opencamera.R;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -67,6 +70,7 @@ import android.util.Range;
 import android.util.SizeF;
 import android.view.Display;
 import android.view.Surface;
+import android.widget.Toast;
 import android.view.SurfaceHolder;
 import android.view.TextureView;
 import android.view.WindowMetrics;
@@ -255,6 +259,12 @@ public class CameraController2 extends CameraController {
     private int max_res_remosaic_mode = MaxResRaw.REMOSAIC_AUTO;
     private boolean max_res_want_jpeg; // whether to develop a maximum resolution JPEG from the RAW
     private boolean max_res_want_dng; // whether to save the maximum resolution RAW as DNG
+    private float max_res_desqueeze = 1.0f; // anamorphic desqueeze to apply to maximum resolution photos
+    private int max_res_queued_index; // how many maximum resolution photos have been queued for the current photo (burst)
+    private int max_res_merge_mode = MaxResJob.MERGE_NONE; // see MaxResJob.MERGE_*
+    private String max_res_group_id = ""; // identifies the frames of the current photo (burst, HDR, etc)
+    // maximum resolution photos are written to the queue (see MaxResQueue) on this thread, so as not to block the UI or camera threads
+    private static final java.util.concurrent.ExecutorService max_res_queue_executor = java.util.concurrent.Executors.newSingleThreadExecutor();
     private CameraCharacteristics max_res_request_characteristics; // characteristics of the logical camera (which capture requests are sent to)
     // On the Pixel 9 Pro, the telephoto and ultrawide lenses only offer maximum resolution via a paired physical camera (same
     // focal length, different ID) - if so, max_res_physical_id is that ID, and max_res_characteristics its characteristics. Both null if
@@ -927,9 +937,58 @@ public class CameraController2 extends CameraController {
             }
         }
 
+        /** Maximum resolution photos aren't passed to the application: the RAW data is written to the queue (see MaxResQueue), to
+         *  be processed in the background (see MaxResService). All we do here is queue it, and keep track of when all the
+         *  images for the photo (or burst) have been received.
+         */
+        private void processMaxResImage() {
+            CaptureResult capture_result;
+            Image image;
+            synchronized( background_camera_lock ) {
+                if( capture_results.isEmpty() || images.isEmpty() ) {
+                    if( MyDebug.LOG )
+                        Log.d(TAG, "don't yet have both the image and capture result");
+                    return;
+                }
+                capture_result = capture_results.remove();
+                image = images.remove();
+            }
+            queueMaxResRaw(image, capture_result);
+            boolean completed = false;
+            boolean call_takePhotoPartial = false;
+            synchronized( background_camera_lock ) {
+                // as the JPEG listener does for JPEG images
+                n_burst_taken++;
+                if( !burst_single_request )
+                    n_burst--;
+                n_burst_raw--;
+                if( MyDebug.LOG )
+                    Log.d(TAG, "n_burst_raw is now " + n_burst_raw);
+                if( n_burst_raw <= 0 ) {
+                    raw_todo = false;
+                    completed = true;
+                }
+                else if( slow_burst_capture_requests != null ) {
+                    // slow bursts (e.g., focus bracketing) take the next photo when the previous one has arrived
+                    call_takePhotoPartial = true;
+                }
+            }
+            if( completed ) {
+                checkImagesCompleted();
+            }
+            else if( call_takePhotoPartial && onImageAvailableListener != null ) {
+                onImageAvailableListener.takePhotoPartial();
+            }
+        }
+
         private void processImage() {
             if( MyDebug.LOG )
                 Log.d(TAG, "processImage()");
+
+            if( max_res_raw_active ) {
+                processMaxResImage();
+                return;
+            }
 
             List<RawImage> single_burst_complete_images = null;
             boolean call_takePhotoCompleted = false;
@@ -954,23 +1013,11 @@ public class CameraController2 extends CameraController {
                     Log.d(TAG, "now have all info to process raw image");
                     Log.d(TAG, "image timestamp: " + image.getTimestamp());
                 }
-                if( max_res_raw_active ) {
-                    // DngCreator can't write maximum resolution images (see createRawImage())
-                    dngCreator = null;
-                }
-                else {
-                    dngCreator = new DngCreator(characteristics, capture_result);
-                    // set fields
-                    dngCreator.setOrientation(camera_settings.getExifOrientation());
-                    if( camera_settings.location != null ) {
-                        dngCreator.setLocation(camera_settings.location);
-                    }
-                }
-
-                if( max_res_raw_active && !max_res_want_dng ) {
-                    // maximum resolution JPEG only: the RAW is only used to develop the JPEG, and then discarded
-                    startMaxResJpeg(createRawImage(dngCreator, image, capture_result), capture_result, true);
-                    return;
+                dngCreator = new DngCreator(characteristics, capture_result);
+                // set fields
+                dngCreator.setOrientation(camera_settings.getExifOrientation());
+                if( camera_settings.location != null ) {
+                    dngCreator.setLocation(camera_settings.location);
                 }
 
                 if( n_burst_total == 1 && burst_type != BurstType.BURSTTYPE_CONTINUOUS ) {
@@ -979,13 +1026,10 @@ public class CameraController2 extends CameraController {
                     // This isn't required, but can give an appearance of better performance to the user, as the thumbnail
                     // animation for a photo having been taken comes from the JPEG.
                     // We don't do this for burst mode, as it would get too complicated trying to enforce an ordering...
-                    pending_raw_image = createRawImage(dngCreator, image, capture_result);
-                    if( max_res_raw_active && max_res_want_jpeg ) {
-                        startMaxResJpeg(pending_raw_image, capture_result, false);
-                    }
+                    pending_raw_image = new RawImage(dngCreator, image);
                 }
                 else if( burst_single_request ) {
-                    pending_burst_images_raw.add(createRawImage(dngCreator, image, capture_result));
+                    pending_burst_images_raw.add(new RawImage(dngCreator, image));
                     if( MyDebug.LOG ) {
                         Log.d(TAG, "pending_burst_images_raw size is now: " + pending_burst_images_raw.size());
                     }
@@ -1019,7 +1063,7 @@ public class CameraController2 extends CameraController {
                     picture_cb.onRawBurstPictureTaken(single_burst_complete_images);
                 }
                 else if( !burst_single_request ) {
-                    picture_cb.onRawPictureTaken(createRawImage(dngCreator, image, capture_result));
+                    picture_cb.onRawPictureTaken(new RawImage(dngCreator, image));
                 }
 
                 synchronized( background_camera_lock ) {
@@ -1082,19 +1126,64 @@ public class CameraController2 extends CameraController {
             }
             synchronized( background_camera_lock ) {
                 // see comment above in setCaptureResult() for why we synchronize
-                Image image = reader.acquireNextImage();
+                Image image;
+                try {
+                    image = reader.acquireNextImage();
+                }
+                catch(IllegalStateException e) {
+                    // maximum resolution frames can arrive faster than they can be written to the queue; they stay in the reader until
+                    // an image is closed (see queueMaxResRaw), when we try again
+                    if( MyDebug.LOG )
+                        Log.d(TAG, "RAW onImageAvailable: all images in use, waiting: " + e);
+                    raw_reader_waiting = reader;
+                    return;
+                }
                 if( image == null ) {
-                    Log.e(TAG, "RAW onImageAvailable: image is null");
+                    if( raw_reader_waiting != null ) {
+                        if( MyDebug.LOG )
+                            Log.d(TAG, "RAW onImageAvailable: nothing more waiting");
+                        raw_reader_waiting = null;
+                    }
+                    else
+                        Log.e(TAG, "RAW onImageAvailable: image is null");
                     return;
                 }
                 images.add(image);
             }
             processImage();
+            if( raw_reader_waiting != null ) {
+                // there may be more frames waiting
+                retryRawAcquire();
+            }
             if( MyDebug.LOG )
                 Log.d(TAG, "done (RAW) onImageAvailable");
         }
     }
     
+    /** Set if the RAW reader couldn't give us an image because we hold too many (see OnRawImageAvailableListener).
+     */
+    private volatile ImageReader raw_reader_waiting;
+
+    private void retryRawAcquire() {
+        final ImageReader reader = raw_reader_waiting;
+        if( reader == null )
+            return;
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
+            @Override
+            public void run() {
+                OnRawImageAvailableListener listener = onRawImageAvailableListener;
+                if( listener != null && raw_reader_waiting == reader ) {
+                    try {
+                        listener.onImageAvailable(reader);
+                    }
+                    catch(IllegalStateException e) {
+                        Log.e(TAG, "retry of RAW acquire failed: " + e);
+                    }
+                }
+            }
+        });
+    }
+
     private final Camera2Settings camera_settings = new Camera2Settings(this);
     private boolean push_repeating_request_when_torch_off = false;
     private CaptureRequest push_repeating_request_when_torch_off_id = null;
@@ -2209,7 +2298,7 @@ public class CameraController2 extends CameraController {
             // this size are captured as maximum resolution RAW, with JPEG developed from that (see MaxResJpeg)
             CameraController.Size max_res_size = new CameraController.Size(max_res_raw_size.getWidth(), max_res_raw_size.getHeight());
             max_res_size.max_res = true;
-            max_res_size.supports_burst = false;
+            max_res_size.supports_burst = true; // bursts, bracketing, HDR etc are supported: each frame is queued, see MaxResQueue
             camera_features.picture_sizes.add(0, max_res_size);
         }
 
@@ -4146,116 +4235,8 @@ public class CameraController2 extends CameraController {
         }
     }
 
-    /** Starts developing a full resolution JPEG from the maximum resolution RAW image, on a background thread. When complete,
-     *  the JPEG is passed to the JPEG callback as for a normal photo.
-     */
-    private void startMaxResJpeg(final RawImage raw_image, CaptureResult capture_result, final boolean discard_raw) {
-        if( MyDebug.LOG )
-            Log.d(TAG, "startMaxResJpeg");
-        final MaxResJpeg.Params params = new MaxResJpeg.Params();
-        CameraCharacteristics raw_characteristics = getRawCharacteristics();
-        Integer cfa = raw_characteristics.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT);
-        params.cfa = cfa != null ? cfa : 0;
-        Integer white_level = raw_characteristics.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL);
-        if( white_level != null )
-            params.white_level = white_level;
-        BlackLevelPattern black_level_pattern = raw_characteristics.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN);
-        if( black_level_pattern != null ) {
-            for(int y=0;y<2;y++) {
-                for(int x=0;x<2;x++) {
-                    params.black_level[y*2 + x] = black_level_pattern.getOffsetForIndex(x, y);
-                }
-            }
-        }
-        RggbChannelVector gains = capture_result.get(CaptureResult.COLOR_CORRECTION_GAINS);
-        if( gains != null ) {
-            params.wb_gains = new float[]{gains.getRed(), gains.getGreenEven(), gains.getGreenOdd(), gains.getBlue()};
-        }
-        else {
-            Log.e(TAG, "no COLOR_CORRECTION_GAINS in capture result");
-        }
-        ColorSpaceTransform transform = capture_result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM);
-        if( transform != null ) {
-            Rational [] elements = new Rational[9];
-            transform.copyElements(elements, 0);
-            for(int i=0;i<9;i++) {
-                params.ccm[i] = elements[i].floatValue();
-            }
-        }
-        else {
-            Log.e(TAG, "no COLOR_CORRECTION_TRANSFORM in capture result");
-        }
-        params.jpeg_quality = camera_settings.jpeg_quality;
-        params.exif_orientation = camera_settings.getExifOrientation();
-        final int width = max_res_raw_size.getWidth();
-        final int height = max_res_raw_size.getHeight();
-
-        Thread thread = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                byte [] jpeg = null;
-                try {
-                    // n.b., this converts and caches the pixel data, so it's then reused when saving the DNG
-                    jpeg = MaxResJpeg.develop(raw_image.getConvertedPixels(), width, height, params);
-                }
-                catch(Throwable e) { // including OutOfMemoryError
-                    MyDebug.logStackTrace(TAG, "failed to develop max res JPEG", e);
-                }
-                final byte [] result = jpeg;
-                if( discard_raw ) {
-                    // not wanted as a DNG, so free it now (it's a lot of memory), and don't wait for it to be saved
-                    try {
-                        raw_image.close();
-                    }
-                    catch(Exception e) {
-                        MyDebug.logStackTrace(TAG, "failed to close raw image", e);
-                    }
-                    synchronized( background_camera_lock ) {
-                        raw_todo = false;
-                    }
-                }
-                final Activity activity = (Activity)context;
-                activity.runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        deliverMaxResJpeg(result);
-                    }
-                });
-            }
-        }, "MaxResJpegDevelop");
-        thread.start();
-    }
-
-    /** Called on the UI thread when the maximum resolution JPEG is ready (or null if it failed).
-     */
-    private void deliverMaxResJpeg(byte [] jpeg) {
-        if( MyDebug.LOG )
-            Log.d(TAG, "deliverMaxResJpeg: " + (jpeg == null ? "failed" : jpeg.length + " bytes"));
-        PictureCallback cb;
-        synchronized( background_camera_lock ) {
-            cb = picture_cb;
-            if( cb == null || !jpeg_todo ) {
-                // photo cancelled or camera released in the meantime
-                return;
-            }
-        }
-        if( jpeg != null ) {
-            cb.onPictureTaken(jpeg);
-        }
-        // if it failed, we still complete (so the RAW is saved)
-        if( onImageAvailableListener != null ) {
-            onImageAvailableListener.takePhotoCompleted(); // sets jpeg_todo to false, and checks whether all images are done
-        }
-        else {
-            synchronized( background_camera_lock ) {
-                jpeg_todo = false;
-            }
-            checkImagesCompleted();
-        }
-    }
-
     @Override
-    public void setMaxResRaw(boolean want_max_res_raw, int remosaic_mode, boolean want_jpeg, boolean want_dng) {
+    public void setMaxResRaw(boolean want_max_res_raw, int remosaic_mode, boolean want_jpeg, boolean want_dng, float desqueeze, int merge_mode) {
         if( MyDebug.LOG ) {
             Log.d(TAG, "setMaxResRaw: " + want_max_res_raw);
             Log.d(TAG, "remosaic_mode: " + remosaic_mode);
@@ -4269,6 +4250,8 @@ public class CameraController2 extends CameraController {
         this.max_res_remosaic_mode = remosaic_mode; // only used when saving, so can be changed at any time
         this.max_res_want_jpeg = want_jpeg; // only used when taking photos
         this.max_res_want_dng = want_dng;
+        this.max_res_desqueeze = desqueeze;
+        this.max_res_merge_mode = merge_mode;
         if( this.want_max_res_raw == want_max_res_raw ) {
             return;
         }
@@ -4286,18 +4269,74 @@ public class CameraController2 extends CameraController {
         this.want_max_res_raw = want_max_res_raw;
     }
 
-    /** Creates the RawImage for the supplied image, taking into account whether we're in maximum resolution mode.
+    /** Queues a maximum resolution RAW image for processing in the background (see MaxResQueue and MaxResService): the RAW data
+     *  is written to a file (on another thread), together with everything needed to turn it into a JPEG and/or DNG later. The
+     *  image is closed as soon as it's been written, so that the camera can carry on straight away.
      */
-    private RawImage createRawImage(DngCreator dngCreator, Image image, CaptureResult capture_result) {
-        if( max_res_raw_active ) {
-            // DngCreator can't write maximum resolution images, so we write the DNG ourselves
+    private void queueMaxResRaw(final Image image, CaptureResult capture_result) {
+        final Context app_context = context.getApplicationContext();
+        final MaxResJob job;
+        final java.nio.ByteBuffer raw;
+        try {
             CameraCharacteristics raw_characteristics = getRawCharacteristics();
             Integer cfa = raw_characteristics.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT);
-            int cfa_value = cfa != null ? cfa : 0;
-            MaxResDng.Metadata metadata = new MaxResDng.Metadata(raw_characteristics, capture_result, cfa_value, camera_settings.getExifOrientation(), camera_settings.location);
-            return new RawImage(image, cfa_value, max_res_remosaic_mode, metadata);
+            Image.Plane plane = image.getPlanes()[0];
+            raw = plane.getBuffer();
+            job = MaxResJob.fromCapture(java.util.UUID.randomUUID().toString(), raw_characteristics, capture_result, image.getWidth(), image.getHeight(),
+                    image.getFormat(), plane.getRowStride(), cfa != null ? cfa : 0, camera_settings.location);
         }
-        return new RawImage(dngCreator, image);
+        catch(Exception e) {
+            Log.e(TAG, "failed to prepare maximum resolution photo: " + e);
+            image.close();
+            return;
+        }
+        job.orientation = camera_settings.getExifOrientation();
+        job.jpeg_quality = camera_settings.jpeg_quality;
+        job.want_jpeg = max_res_want_jpeg;
+        job.want_dng = max_res_want_dng;
+        job.remosaic_mode = max_res_remosaic_mode;
+        job.desqueeze = max_res_desqueeze;
+        // frames of the same photo (burst, HDR, noise reduction, bracketing) are grouped
+        int index = max_res_queued_index++;
+        int group_size = Math.max(1, n_burst_total);
+        job.group_id = max_res_group_id;
+        job.group_size = group_size;
+        job.group_index = index;
+        job.merge_mode = max_res_merge_mode;
+        boolean merged = ( max_res_merge_mode == MaxResJob.MERGE_HDR || max_res_merge_mode == MaxResJob.MERGE_NR ) && group_size > 1;
+        if( !merged && group_size > 1 ) {
+            // separate photos (burst, bracketing) need different filenames
+            job.suffix = "_" + index;
+            job.merge_mode = MaxResJob.MERGE_NONE;
+        }
+        else {
+            job.suffix = "";
+        }
+        max_res_queue_executor.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    MaxResQueue.enqueue(app_context, job, raw);
+                }
+                catch(Exception e) {
+                    // nothing more we can do for this photo
+                    Log.e(TAG, "failed to queue maximum resolution photo: " + e);
+                    final Activity activity = (Activity)context;
+                    activity.runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            Toast.makeText(app_context, R.string.failed_to_save_photo_raw, Toast.LENGTH_LONG).show();
+                        }
+                    });
+                    return;
+                }
+                finally {
+                    image.close();
+                    retryRawAcquire();
+                }
+                MaxResService.start(app_context);
+            }
+        });
     }
 
     /** Adjusts a still capture request, so that it captures RAW at the sensor's maximum resolution.
@@ -4638,7 +4677,7 @@ public class CameraController2 extends CameraController {
         max_res_raw_active = false;
         if( max_res_selected ) {
             // images are very large (60-100MB each), so limit how many we hold
-            int max_images = Math.max(1, Math.min(max_raw_images, 2));
+            int max_images = 3;
             imageReaderRaw = ImageReader.newInstance(max_res_raw_size.getWidth(), max_res_raw_size.getHeight(), max_res_raw_format, max_images);
             max_res_raw_active = true;
         }
@@ -6846,9 +6885,9 @@ public class CameraController2 extends CameraController {
 
         if( !previewIsVideoMode ) {
             // special burst modes not supported for photo snapshots when recording video
-            // bursts not supported in maximum resolution mode (the application shouldn't enable this combination, but just in case)
-            if( max_res_raw_active ) {
-                // single shot
+            // maximum resolution photos: continuous bursts aren't supported, but other bursts, bracketing, HDR and noise reduction are
+            if( max_res_raw_active && burst_type == BurstType.BURSTTYPE_CONTINUOUS ) {
+                // continuous bursts aren't supported for maximum resolution (each frame is tens of MB): take a single photo
             }
             else if( burst_type == BurstType.BURSTTYPE_EXPO || burst_type == BurstType.BURSTTYPE_FOCUS ) {
                 takePictureBurstBracketing();
@@ -7158,9 +7197,16 @@ public class CameraController2 extends CameraController {
                 clearPending();
                 // shouldn't add preview surface as a target - see note in takePictureAfterPrecapture()
                 // but also, adding the preview surface causes the dark/light exposures to be visible, which we don't want
-                stillBuilder.addTarget(imageReader.getSurface());
-                if( raw_todo )
+                if( max_res_raw_active && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ) {
+                    // RAW only, at maximum resolution
+                    setupMaxResStillRequest(stillBuilder);
                     stillBuilder.addTarget(imageReaderRaw.getSurface());
+                }
+                else {
+                    stillBuilder.addTarget(imageReader.getSurface());
+                    if( raw_todo )
+                        stillBuilder.addTarget(imageReaderRaw.getSurface());
+                }
 
                 if( burst_type == BurstType.BURSTTYPE_EXPO ) {
 
@@ -7636,8 +7682,14 @@ public class CameraController2 extends CameraController {
                     clearPending();
                 }
                 // shouldn't add preview surface as a target - see note in takePictureAfterPrecapture()
-                stillBuilder.addTarget(imageReader.getSurface());
-                // RAW target added below
+                if( max_res_raw_active && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ) {
+                    // RAW only, at maximum resolution (the RAW target is added below)
+                    setupMaxResStillRequest(stillBuilder);
+                }
+                else {
+                    stillBuilder.addTarget(imageReader.getSurface());
+                    // RAW target added below
+                }
 
                 if( use_fake_precapture_mode && fake_precapture_torch_performed ) {
                     stillBuilder.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_TORCH);
@@ -8012,6 +8064,16 @@ public class CameraController2 extends CameraController {
         boolean call_runFakePrecapture = false;
         boolean call_runPrecapture = false;
 
+        if( max_res_raw_active && max_res_raw_size != null ) {
+            // maximum resolution photos are queued on disk before being processed, so need the space (each is tens of MB)
+            long needed = (long)max_res_raw_size.getWidth() * max_res_raw_size.getHeight() * 2;
+            if( !MaxResQueue.hasSpace(context.getApplicationContext(), needed) ) {
+                Toast.makeText(context.getApplicationContext(), R.string.max_res_no_space, Toast.LENGTH_LONG).show();
+                error.onError();
+                return;
+            }
+        }
+
         synchronized( background_camera_lock ) {
             if( !hasCaptureSession() ) {
                 if( MyDebug.LOG )
@@ -8020,7 +8082,9 @@ public class CameraController2 extends CameraController {
                 return;
             }
             this.picture_cb = picture;
-            this.jpeg_todo = !max_res_raw_active || max_res_want_jpeg; // maximum resolution mode captures RAW, and a JPEG developed from it
+            this.jpeg_todo = !max_res_raw_active; // maximum resolution photos are all processed in the background from the RAW, see MaxResQueue
+            this.max_res_queued_index = 0;
+            this.max_res_group_id = java.util.UUID.randomUUID().toString();
             this.raw_todo = imageReaderRaw != null;
             this.done_all_captures = false;
             this.take_picture_error_cb = error;

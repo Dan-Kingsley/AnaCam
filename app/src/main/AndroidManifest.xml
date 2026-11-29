@@ -21,6 +21,10 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- for processing maximum resolution photos in the background, after the app is closed (see MaxResService) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- see note above if adding permissions -->
 
     <uses-feature android:name="android.hardware.camera" />
@@ -141,6 +145,11 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+        <service android:name="net.sourceforge.opencamera.MaxResService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync"
+            />
         <service android:name="net.sourceforge.opencamera.remotecontrol.BluetoothLeService"
             android:enabled="true"
             android:exported="false"

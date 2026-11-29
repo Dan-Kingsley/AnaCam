@@ -201,7 +201,24 @@ public class MaxResRaw {
      *  @throws OutOfMemoryError if the output buffer can't be allocated.
      */
     public static ByteBuffer convert(Image image, int cfa, int remosaic_mode) {
-        final int format = image.getFormat();
+        Image.Plane plane = image.getPlanes()[0];
+        return convert(plane.getBuffer(), image.getFormat(), image.getWidth(), image.getHeight(), plane.getRowStride(), cfa, remosaic_mode);
+    }
+
+    /** Converts maximum resolution RAW10 or RAW_SENSOR data (e.g., read back from a file) into a tightly packed, little endian,
+     *  16-bit buffer, suitable for MaxResDng. See convert(Image, int, int).
+     * @param src        The RAW data.
+     * @param format     ImageFormat.RAW10 or ImageFormat.RAW_SENSOR.
+     * @param row_stride The number of bytes from the start of one row to the start of the next.
+     */
+    public static ByteBuffer convert(ByteBuffer src_buffer, int format, final int width, final int height, final int row_stride, int cfa, int remosaic_mode) {
+        return convert(src_buffer, format, width, height, row_stride, cfa, remosaic_mode, null);
+    }
+
+    /** As convert(), but writes into the supplied buffer if it's not null (it must be a direct buffer of width*height*2 bytes), to avoid
+     *  allocating a new one - useful when converting several images.
+     */
+    public static ByteBuffer convert(ByteBuffer src_buffer, int format, final int width, final int height, final int row_stride, int cfa, int remosaic_mode, ByteBuffer dst_buffer) {
         final boolean is_raw10;
         if( format == ImageFormat.RAW10 )
             is_raw10 = true;
@@ -209,11 +226,7 @@ public class MaxResRaw {
             is_raw10 = false;
         else
             throw new IllegalArgumentException("unsupported image format: " + format);
-        final int width = image.getWidth();
-        final int height = image.getHeight();
-        Image.Plane plane = image.getPlanes()[0];
-        final ByteBuffer src = plane.getBuffer();
-        final int row_stride = plane.getRowStride();
+        final ByteBuffer src = src_buffer;
 
         int [] table = null;
         if( remosaic_mode != REMOSAIC_NEVER && (width & 3) == 0 && (height & 3) == 0 ) {
@@ -228,7 +241,9 @@ public class MaxResRaw {
         if( MyDebug.LOG )
             Log.d(TAG, "convert " + width + "x" + height + " format " + format + " remosaic: " + (table != null));
 
-        final ByteBuffer dst = ByteBuffer.allocateDirect(width * height * 2).order(ByteOrder.LITTLE_ENDIAN);
+        final ByteBuffer dst = dst_buffer != null ? dst_buffer : ByteBuffer.allocateDirect(width * height * 2).order(ByteOrder.LITTLE_ENDIAN);
+        dst.clear();
+        dst.order(ByteOrder.LITTLE_ENDIAN);
         final int [] final_table = table;
 
         // process in bands of 4 rows, so that remosaicing never needs to cross a band; spread over threads

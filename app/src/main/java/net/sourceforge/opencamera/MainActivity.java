@@ -1,6 +1,7 @@
 package net.sourceforge.opencamera;
 
 import net.sourceforge.opencamera.cameracontroller.CameraController;
+import net.sourceforge.opencamera.cameracontroller.MaxResJob;
 import net.sourceforge.opencamera.cameracontroller.CameraControllerManager;
 import net.sourceforge.opencamera.cameracontroller.CameraControllerManager2;
 import net.sourceforge.opencamera.preview.Preview;
@@ -1325,6 +1326,56 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         return this.mWaterDensity;
     }
 
+    private int max_res_last_pending = 0;
+    private final MaxResQueue.Listener max_res_listener = new MaxResQueue.Listener() {
+        @Override
+        public void onQueueChanged(final int pending) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if( pending > max_res_last_pending && preview != null ) {
+                        // a photo has been queued
+                        preview.showToast(null, pending > 1 ? getString(R.string.max_res_queued_n, pending) : getString(R.string.max_res_queued), true);
+                        requestNotificationPermissionIfNeeded();
+                    }
+                    max_res_last_pending = pending;
+                }
+            });
+        }
+
+        @Override
+        public void onSaved(Uri uri, File file, boolean is_raw) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    updateGalleryIcon(); // so the thumbnail shows the latest photo
+                }
+            });
+        }
+
+        @Override
+        public void onFailed(MaxResJob job) {
+            // the notification from the service tells the user
+        }
+    };
+
+    /** The service that processes maximum resolution photos in the background shows a notification, which needs permission on
+     *  Android 13+. (It works without, but the user wouldn't see that anything is happening.) Only asked for once.
+     */
+    private void requestNotificationPermissionIfNeeded() {
+        if( Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU )
+            return;
+        if( ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED )
+            return;
+        SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this);
+        if( sharedPreferences.getBoolean("done_notification_permission_request", false) )
+            return;
+        SharedPreferences.Editor editor = sharedPreferences.edit();
+        editor.putBoolean("done_notification_permission_request", true);
+        editor.apply();
+        androidx.core.app.ActivityCompat.requestPermissions(this, new String[]{ Manifest.permission.POST_NOTIFICATIONS }, 1234);
+    }
+
     @Override
     protected void onResume() {
         long debug_time = 0;
@@ -1342,6 +1393,11 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         applicationInterface.getDrawPreview().clearDimPreview(); // shouldn't be needed, but just in case the dim preview flag got set somewhere
 
         cancelImageSavingNotification();
+
+        // maximum resolution photos are processed in the background (see MaxResService) - pick up any that were waiting (e.g., if
+        // the process was killed), and keep the UI up to date as they finish
+        MaxResQueue.setListener(max_res_listener);
+        MaxResService.startIfPending(this);
 
         // Set black window background; also needed if we hide the virtual buttons in immersive mode
         // Note that we do it here rather than customising the theme's android:windowBackground, so this doesn't affect other views - in particular, the MyPreferenceFragment settings
@@ -1523,6 +1579,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         }
         super.onPause(); // docs say to call this before freeing other things
         this.app_is_paused = true;
+        MaxResQueue.setListener(null); // the service carries on without us
 
         mainUI.destroyPopup(); // important as user could change/reset settings from Android settings when pausing
         if( this.switch_multi_camera_dialog != null ) {

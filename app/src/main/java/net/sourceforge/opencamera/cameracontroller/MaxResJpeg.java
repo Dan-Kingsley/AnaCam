@@ -40,6 +40,37 @@ public class MaxResJpeg {
         return null;
     }
 
+    public static final int TONE_NONE = 0;
+    public static final int TONE_HDR = 1;
+    public static final int TONE_DRO = 2;
+
+    /** Builds a lookup table, from linear luminance (0 to y_max) to the factor to scale the colour by, for the tone mode.
+     */
+    private static float [] buildToneRatioTable(int tone_mode, float tone_white, int size) {
+        float [] table = new float[size + 1];
+        float y_max = Math.max(1.0f, tone_white);
+        final float boost = tone_mode == TONE_HDR ? 1.6f : 1.0f;
+        final float lw = y_max * boost;
+        for(int i=0;i<=size;i++) {
+            float y = y_max * i / (float)size;
+            if( y < 1.0e-5f ) {
+                table[i] = tone_mode == TONE_DRO ? 3.0f : boost;
+                continue;
+            }
+            float yt;
+            if( tone_mode == TONE_HDR ) {
+                // extended Reinhard: maps [0, lw] to [0, 1], keeping the mid-tones close to linear
+                float yb = y * boost;
+                yt = yb * (1.0f + yb / (lw * lw)) / (1.0f + yb);
+            }
+            else {
+                yt = (float)Math.pow(Math.min(y, 1.0f), 0.72); // lifts the shadows (and leaves white as white)
+            }
+            table[i] = yt / y;
+        }
+        return table;
+    }
+
     /** Parameters for developing an image.
      */
     public static class Params {
@@ -50,6 +81,18 @@ public class MaxResJpeg {
         public float [] ccm = new float[]{1, 0, 0, 0, 1, 0, 0, 0, 1}; // row-major sensor (after white balance) to linear sRGB
         public int jpeg_quality = 90;
         public int exif_orientation = 1; // ExifInterface.ORIENTATION_*
+        public float desqueeze = 1.0f; // anamorphic desqueeze: the output is this many times wider
+        /** 0 for none (values above 1.0 are clipped), TONE_HDR to compress a wide dynamic range (merged HDR frames), or
+         *  TONE_DRO to lift the shadows of a single frame. */
+        public int tone_mode;
+        public float tone_white = 1.0f; // for TONE_HDR: the largest radiance (relative to the reference frame's white) that can occur
+        public byte [] exif_segment; // complete EXIF APP1 segment to put in the JPEG (if null, only the orientation is put in)
+    }
+
+    /** The width of the developed JPEG, taking into account anamorphic desqueeze.
+     */
+    public static int outputWidth(int width, float desqueeze) {
+        return desqueeze != 1.0f ? Math.max(width, Math.round(width * desqueeze)) : width;
     }
 
     /** Develops the image into JPEG data.
@@ -94,7 +137,9 @@ public class MaxResJpeg {
             tone[i] = (byte)Math.round(Math.min(1.0, Math.max(0.0, s)) * 255.0);
         }
 
-        final Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        final int out_width = outputWidth(width, params.desqueeze);
+        final float [] tone_ratio = params.tone_mode != TONE_NONE ? buildToneRatioTable(params.tone_mode, params.tone_white, 8192) : null;
+        final Bitmap bitmap = Bitmap.createBitmap(out_width, height, Bitmap.Config.ARGB_8888);
         final ShortBuffer src_base = pixels.duplicate().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer();
         final float [] ccm = params.ccm;
         final int n_threads = Math.max(1, Math.min(Runtime.getRuntime().availableProcessors(), 8));
@@ -107,7 +152,7 @@ public class MaxResJpeg {
                 @Override
                 public void run() {
                     try {
-                        developRows(src_base.duplicate(), width, height, pattern, lut, tone, tone_size, ccm, bitmap, y_start, y_end);
+                        developRows(src_base.duplicate(), width, out_width, height, pattern, lut, tone, tone_size, ccm, params.tone_mode, params.tone_white, tone_ratio, bitmap, y_start, y_end);
                     }
                     catch(Throwable e) {
                         synchronized( error ) {
@@ -145,7 +190,7 @@ public class MaxResJpeg {
         if( !ok )
             throw new IllegalStateException("failed to compress JPEG");
         byte [] jpeg = stream.toByteArray();
-        jpeg = insertExifOrientation(jpeg, params.exif_orientation);
+        jpeg = params.exif_segment != null ? insertSegment(jpeg, params.exif_segment) : insertExifOrientation(jpeg, params.exif_orientation);
         if( MyDebug.LOG )
             Log.d(TAG, "total time to develop: " + (System.currentTimeMillis() - start_time) + " size: " + jpeg.length);
         return jpeg;
@@ -162,10 +207,32 @@ public class MaxResJpeg {
         src.get(row, 0, width);
     }
 
-    private static void developRows(ShortBuffer src, int width, int height, int [] pattern, float [][] lut, byte [] tone, int tone_size, float [] ccm, Bitmap bitmap, int y_start, int y_end) {
+    private static void developRows(ShortBuffer src, int width, int out_width, int height, int [] pattern, float [][] lut, byte [] tone, int tone_size, float [] ccm,
+                                    int tone_mode, float tone_white, float [] tone_ratio, Bitmap bitmap, int y_start, int y_end) {
+        final float tone_y_max = Math.max(1.0f, tone_white);
+        final float tone_index_scale = tone_ratio != null ? (tone_ratio.length - 1) / tone_y_max : 0.0f;
         final int band_rows = 16;
         final int lut_max = lut[0].length - 1;
         final int [] out = new int[band_rows * width];
+        // for horizontal resampling (anamorphic desqueeze): for each output pixel, the left source pixel and the weight (out of 256) of the right one
+        final int [] resampled = out_width != width ? new int[band_rows * out_width] : null;
+        int [] resample_left = null;
+        int [] resample_weight = null;
+        if( resampled != null ) {
+            resample_left = new int[out_width];
+            resample_weight = new int[out_width];
+            double step = (width - 1) / (double)(out_width - 1);
+            for(int x=0;x<out_width;x++) {
+                double fx = x * step;
+                int left = (int)fx;
+                if( left >= width - 1 )
+                    left = width - 2;
+                resample_left[x] = left;
+                resample_weight[x] = (int)Math.round((fx - left) * 256.0);
+                if( resample_weight[x] > 256 )
+                    resample_weight[x] = 256;
+            }
+        }
         final float m0 = ccm[0], m1 = ccm[1], m2 = ccm[2], m3 = ccm[3], m4 = ccm[4], m5 = ccm[5], m6 = ccm[6], m7 = ccm[7], m8 = ccm[8];
         final float tone_scale = tone_size;
         // 3 rows of source data, rotated as we go
@@ -245,9 +312,20 @@ public class MaxResJpeg {
                             break;
                         }
                     }
-                    int ir = (int)((m0 * rr + m1 * gg + m2 * bb) * tone_scale + 0.5f);
-                    int ig = (int)((m3 * rr + m4 * gg + m5 * bb) * tone_scale + 0.5f);
-                    int ib = (int)((m6 * rr + m7 * gg + m8 * bb) * tone_scale + 0.5f);
+                    float lr = m0 * rr + m1 * gg + m2 * bb;
+                    float lg = m3 * rr + m4 * gg + m5 * bb;
+                    float lb = m6 * rr + m7 * gg + m8 * bb;
+                    if( tone_ratio != null ) {
+                        float luminance = 0.2126f * lr + 0.7152f * lg + 0.0722f * lb;
+                        int ti = (int)(luminance * tone_index_scale);
+                        float k = tone_ratio[ti < 0 ? 0 : (ti >= tone_ratio.length ? tone_ratio.length - 1 : ti)];
+                        lr *= k;
+                        lg *= k;
+                        lb *= k;
+                    }
+                    int ir = (int)(lr * tone_scale + 0.5f);
+                    int ig = (int)(lg * tone_scale + 0.5f);
+                    int ib = (int)(lb * tone_scale + 0.5f);
                     ir = ir < 0 ? 0 : (ir > tone_size ? tone_size : ir);
                     ig = ig < 0 ? 0 : (ig > tone_size ? tone_size : ig);
                     ib = ib < 0 ? 0 : (ib > tone_size ? tone_size : ib);
@@ -259,10 +337,44 @@ public class MaxResJpeg {
                 row_c = row_p;
                 row_p = tmp;
             }
-            synchronized( bitmap ) {
-                bitmap.setPixels(out, 0, width, 0, by, width, rows);
+            if( resampled != null ) {
+                for(int r=0;r<rows;r++) {
+                    int in_base = r * width;
+                    int out_base = r * out_width;
+                    for(int x=0;x<out_width;x++) {
+                        int p0 = out[in_base + resample_left[x]];
+                        int p1 = out[in_base + resample_left[x] + 1];
+                        int w1 = resample_weight[x];
+                        int w0 = 256 - w1;
+                        int rr = (((p0 >> 16) & 255) * w0 + ((p1 >> 16) & 255) * w1 + 128) >> 8;
+                        int gg = (((p0 >> 8) & 255) * w0 + ((p1 >> 8) & 255) * w1 + 128) >> 8;
+                        int bb = ((p0 & 255) * w0 + (p1 & 255) * w1 + 128) >> 8;
+                        resampled[out_base + x] = 0xFF000000 | (rr << 16) | (gg << 8) | bb;
+                    }
+                }
+                synchronized( bitmap ) {
+                    bitmap.setPixels(resampled, 0, out_width, 0, by, out_width, rows);
+                }
+            }
+            else {
+                synchronized( bitmap ) {
+                    bitmap.setPixels(out, 0, width, 0, by, width, rows);
+                }
             }
         }
+    }
+
+    /** Inserts a complete APP1 (EXIF) segment straight after the JPEG's SOI marker.
+     */
+    static byte [] insertSegment(byte [] jpeg, byte [] segment) {
+        if( jpeg.length < 2 || (jpeg[0] & 0xFF) != 0xFF || (jpeg[1] & 0xFF) != 0xD8 )
+            return jpeg;
+        byte [] result = new byte[jpeg.length + segment.length];
+        result[0] = jpeg[0];
+        result[1] = jpeg[1];
+        System.arraycopy(segment, 0, result, 2, segment.length);
+        System.arraycopy(jpeg, 2, result, 2 + segment.length, jpeg.length - 2);
+        return result;
     }
 
     /** Inserts an EXIF APP1 segment containing only the orientation tag, straight after the JPEG's SOI marker.

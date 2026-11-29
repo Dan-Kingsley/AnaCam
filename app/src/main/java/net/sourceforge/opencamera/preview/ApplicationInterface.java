@@ -82,7 +82,8 @@ public interface ApplicationInterface {
         }
 
         boolean satisfies(CameraController.Size size) {
-            if( this.has_max_mp && size.width * size.height > this.max_mp ) {
+            // (maximum resolution photos aren't affected: HDR and noise reduction frames are merged from files, not bitmaps in memory)
+            if( this.has_max_mp && size.width * size.height > this.max_mp && !size.max_res ) {
                 if( MyDebug.LOG )
                     Log.d(TAG, "size index larger than max_mp: " + this.max_mp);
                 return false;
@@ -190,6 +191,7 @@ public interface ApplicationInterface {
     int getMaxRawImages(); // see documentation of CameraController.setRaw(), corresponds to max_raw_images
     boolean getMaxResRawPref(); // whether to take RAW (only) photos at the camera's maximum resolution, see CameraController.setMaxResRaw(); only used if getRawPref() is not RAWPREF_JPEG_ONLY and the camera supports it
     boolean useMaxResAsDefault(); // called when the maximum resolution is available for the current camera/lens (and getMaxResRawPref() is true): returns true (once only per camera/lens) if the maximum resolution should be selected as the camera resolution
+    int getMaxResMergeMode(); // how frames are combined for maximum resolution photos, one of MaxResJob.MERGE_* (corresponds to merge_mode of CameraController.setMaxResRaw())
     boolean getMaxResJpegPref(); // whether to also provide a JPEG at maximum resolution (developed from the RAW), see CameraController.setMaxResRaw(), corresponds to want_jpeg
     int getMaxResRemosaicPref(); // see CameraController.setMaxResRaw(), corresponds to remosaic_mode (one of MaxResRaw.REMOSAIC_*)
     boolean useCamera2DummyCaptureHack(); // whether to enable CameraController.setDummyCaptureHack() for Camera2 API

@@ -2306,7 +2306,7 @@ public class Preview implements SurfaceHolder.Callback, TextureView.SurfaceTextu
         }
         // n.b., this only takes effect if the maximum resolution picture size is selected
         camera_controller.setMaxResRaw(this.supports_max_res_raw && !is_extension && applicationInterface.getMaxResRawPref(), applicationInterface.getMaxResRemosaicPref(),
-                applicationInterface.getMaxResJpegPref(), this.supports_raw && applicationInterface.getRawPref() != ApplicationInterface.RawPref.RAWPREF_JPEG_ONLY);
+                applicationInterface.getMaxResJpegPref(), this.supports_raw && applicationInterface.getRawPref() != ApplicationInterface.RawPref.RAWPREF_JPEG_ONLY, getAnamorphicDesqueezeFactor(), applicationInterface.getMaxResMergeMode());
 
         setupBurstMode();
 

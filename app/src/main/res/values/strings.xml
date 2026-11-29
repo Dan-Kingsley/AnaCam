@@ -460,8 +460,25 @@
 
     <string name="processing">Processing…</string>
 
+    <string name="max_res_notification_channel">Processing maximum resolution photos</string>
+    <plurals name="max_res_processing_title">
+        <item quantity="one">Processing %d photo</item>
+        <item quantity="other">Processing %d photos</item>
+    </plurals>
+    <string name="max_res_processing_text">Saving in the background. It\'s safe to close the app or take more photos.</string>
+    <plurals name="max_res_done">
+        <item quantity="one">%d maximum resolution photo saved</item>
+        <item quantity="other">%d maximum resolution photos saved</item>
+    </plurals>
+    <plurals name="max_res_failed">
+        <item quantity="one">%d photo couldn\'t be processed</item>
+        <item quantity="other">%d photos couldn\'t be processed</item>
+    </plurals>
+    <string name="max_res_queued">Photo queued for processing</string>
+    <string name="max_res_queued_n">%d photos waiting to be processed</string>
+    <string name="max_res_no_space">Not enough storage space to take a maximum resolution photo</string>
     <string name="preference_max_res">Maximum resolution</string>
-    <string name="preference_max_res_summary">Offer the sensor\'s full resolution (e.g., 50MP on a Pixel 9 Pro) under Camera resolution, and select it now. Photos taken at that resolution are saved as JPEG and/or DNG (RAW), depending on your RAW setting. The camera can\'t output JPEG at this resolution, so the JPEG is developed from the full resolution RAW data (basic processing, and it takes several seconds). Standard photo mode only. Files are large.</string>
+    <string name="preference_max_res_summary">Offer the sensor\'s full resolution (e.g., 50MP on a Pixel 9 Pro) under Camera resolution, and select it now. Photos at that resolution are saved as JPEG and/or DNG (RAW), depending on your RAW setting. They\'re processed in the background, so you can keep taking photos or close the app - the photo is queued and will be saved when ready. The camera can\'t output JPEG at this resolution, so the JPEG is developed from the RAW data (basic processing). Works in Standard, Anamorphic, DRO, HDR, Noise Reduction, Expo bracketing, Focus bracketing and Fast burst modes (HDR and Noise Reduction merge the frames at full resolution); not in Panorama or camera extension modes. Files are large.</string>
     <string name="preference_max_res_unavailable">Not available for the current camera.</string>
     <string name="preference_max_res_remosaic">Maximum resolution RAW remosaic</string>
     <string name="preference_max_res_remosaic_auto">Automatic</string>
