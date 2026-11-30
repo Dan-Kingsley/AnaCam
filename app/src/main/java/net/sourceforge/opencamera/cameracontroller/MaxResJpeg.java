@@ -65,6 +65,7 @@ public class MaxResJpeg {
         /** 0 for none (values above 1.0 are clipped), TONE_HDR to compress a wide dynamic range (merged HDR frames), or
          *  TONE_DRO to lift the shadows of a single frame. */
         public int tone_mode = TONE_AUTO;
+        public float denoise = 1.0f; // strength of the shadow-weighted noise reduction; 0 disables
         public float tone_white = 1.0f; // for TONE_HDR: the largest radiance (relative to the reference frame's white) that can occur
         public net.sourceforge.opencamera.looks.Look look; // look to apply, or null
         public byte [] exif_segment; // complete EXIF APP1 segment to put in the JPEG (if null, only the orientation is put in)
@@ -172,6 +173,11 @@ public class MaxResJpeg {
         if( MyDebug.LOG )
             Log.d(TAG, "time to demosaic: " + (System.currentTimeMillis() - start_time));
 
+        if( params.denoise > 0.0f ) {
+            MaxResDenoise.apply(bitmap, params.denoise);
+            if( MyDebug.LOG )
+                Log.d(TAG, "time after denoise: " + (System.currentTimeMillis() - start_time));
+        }
         if( params.look != null ) {
             net.sourceforge.opencamera.looks.LookApplier.apply(bitmap, params.look);
             if( MyDebug.LOG )

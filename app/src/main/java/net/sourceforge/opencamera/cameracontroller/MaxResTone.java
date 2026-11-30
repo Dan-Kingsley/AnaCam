@@ -29,9 +29,9 @@ class MaxResTone {
         }
     }
 
-    static final Settings STANDARD = new Settings(0.5f, 0.17f, 3.0f, 4.0f, 6.0f);
-    static final Settings DRO = new Settings(0.65f, 0.18f, 3.0f, 5.0f, 8.0f);
-    static final Settings HDR = new Settings(0.7f, 0.18f, 4.0f, 6.0f, 8.0f);
+    static final Settings STANDARD = new Settings(0.5f, 0.24f, 6.0f, 5.0f, 10.0f);
+    static final Settings DRO = new Settings(0.65f, 0.24f, 6.0f, 6.0f, 10.0f);
+    static final Settings HDR = new Settings(0.7f, 0.24f, 6.0f, 6.0f, 12.0f);
 
     private static final float EXPOSURE_MIN = 0.8f;
     private static final float KNEE = 0.6f;
