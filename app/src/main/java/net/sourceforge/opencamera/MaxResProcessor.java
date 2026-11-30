@@ -104,6 +104,7 @@ class MaxResProcessor {
             params.look = look;
             if( hdr ) {
                 params.tone_mode = MaxResJpeg.TONE_HDR;
+                params.max_value = 65535.0f; // (values above the reference's white are real highlight data)
                 params.tone_white = max_radiance;
             }
             params.exif_segment = MaxResExif.buildApp1(ref_job, MaxResJpeg.outputWidth(width, ref_job.desqueeze), height);

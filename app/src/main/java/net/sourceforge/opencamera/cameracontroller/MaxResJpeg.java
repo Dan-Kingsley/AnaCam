@@ -40,36 +40,14 @@ public class MaxResJpeg {
         return null;
     }
 
+    /** No tone mapping: a plain linear to sRGB conversion (values above 1.0 are clipped). */
     public static final int TONE_NONE = 0;
+    /** For merged HDR frames: lifts the shadows and holds back the highlights strongly. */
     public static final int TONE_HDR = 1;
+    /** Dynamic range optimisation of a single frame. */
     public static final int TONE_DRO = 2;
-
-    /** Builds a lookup table, from linear luminance (0 to y_max) to the factor to scale the colour by, for the tone mode.
-     */
-    private static float [] buildToneRatioTable(int tone_mode, float tone_white, int size) {
-        float [] table = new float[size + 1];
-        float y_max = Math.max(1.0f, tone_white);
-        final float boost = tone_mode == TONE_HDR ? 1.6f : 1.0f;
-        final float lw = y_max * boost;
-        for(int i=0;i<=size;i++) {
-            float y = y_max * i / (float)size;
-            if( y < 1.0e-5f ) {
-                table[i] = tone_mode == TONE_DRO ? 3.0f : boost;
-                continue;
-            }
-            float yt;
-            if( tone_mode == TONE_HDR ) {
-                // extended Reinhard: maps [0, lw] to [0, 1], keeping the mid-tones close to linear
-                float yb = y * boost;
-                yt = yb * (1.0f + yb / (lw * lw)) / (1.0f + yb);
-            }
-            else {
-                yt = (float)Math.pow(Math.min(y, 1.0f), 0.72); // lifts the shadows (and leaves white as white)
-            }
-            table[i] = yt / y;
-        }
-        return table;
-    }
+    /** The default: sets the exposure to suit the scene, lifts the shadows moderately, and rolls off the highlights. See MaxResTone. */
+    public static final int TONE_AUTO = 3;
 
     /** Parameters for developing an image.
      */
@@ -77,6 +55,8 @@ public class MaxResJpeg {
         public int cfa; // SENSOR_INFO_COLOR_FILTER_ARRANGEMENT
         public float [] black_level = new float[]{0, 0, 0, 0}; // in 2x2 raster order (row 0 col 0, row 0 col 1, row 1 col 0, row 1 col 1)
         public float white_level = 1023.0f;
+        /** The largest raw value that can occur, if it can be higher than white_level (merged HDR data holds values above 1.0 radiance). 0 to use white_level. */
+        public float max_value;
         public float [] wb_gains = new float[]{1, 1, 1, 1}; // R, G_even, G_odd, B (COLOR_CORRECTION_GAINS)
         public float [] ccm = new float[]{1, 0, 0, 0, 1, 0, 0, 0, 1}; // row-major sensor (after white balance) to linear sRGB
         public int jpeg_quality = 90;
@@ -84,7 +64,7 @@ public class MaxResJpeg {
         public float desqueeze = 1.0f; // anamorphic desqueeze: the output is this many times wider
         /** 0 for none (values above 1.0 are clipped), TONE_HDR to compress a wide dynamic range (merged HDR frames), or
          *  TONE_DRO to lift the shadows of a single frame. */
-        public int tone_mode;
+        public int tone_mode = TONE_AUTO;
         public float tone_white = 1.0f; // for TONE_HDR: the largest radiance (relative to the reference frame's white) that can occur
         public net.sourceforge.opencamera.looks.Look look; // look to apply, or null
         public byte [] exif_segment; // complete EXIF APP1 segment to put in the JPEG (if null, only the orientation is put in)
@@ -111,7 +91,7 @@ public class MaxResJpeg {
 
         // lookup tables: raw value -> normalised, black subtracted, white balanced value, for each position in the 2x2 cell
         // (sized to the white level, so they stay in the CPU cache; larger values are clamped)
-        final int lut_len = (int)Math.max(2.0f, Math.min(65535.0f, Math.ceil(params.white_level))) + 1;
+        final int lut_len = (int)Math.max(2.0f, Math.min(65535.0f, Math.ceil(Math.max(params.white_level, params.max_value)))) + 1;
         final float [][] lut = new float[4][lut_len];
         for(int pos=0;pos<4;pos++) {
             float black = params.black_level[pos];
@@ -139,10 +119,17 @@ public class MaxResJpeg {
         }
 
         final int out_width = outputWidth(width, params.desqueeze);
-        final float [] tone_ratio = params.tone_mode != TONE_NONE ? buildToneRatioTable(params.tone_mode, params.tone_white, 8192) : null;
         final Bitmap bitmap = Bitmap.createBitmap(out_width, height, Bitmap.Config.ARGB_8888);
         final ShortBuffer src_base = pixels.duplicate().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer();
         final float [] ccm = params.ccm;
+        final MaxResTone.Map tone_map;
+        if( params.tone_mode == TONE_NONE ) {
+            tone_map = null;
+        }
+        else {
+            MaxResTone.Settings settings = params.tone_mode == TONE_HDR ? MaxResTone.HDR : (params.tone_mode == TONE_DRO ? MaxResTone.DRO : MaxResTone.STANDARD);
+            tone_map = MaxResTone.build(src_base, width, height, pattern, lut, ccm, settings);
+        }
         final int n_threads = Math.max(1, Math.min(Runtime.getRuntime().availableProcessors(), 8));
         Thread [] threads = new Thread[n_threads];
         final Throwable [] error = new Throwable[1];
@@ -153,7 +140,7 @@ public class MaxResJpeg {
                 @Override
                 public void run() {
                     try {
-                        developRows(src_base.duplicate(), width, out_width, height, pattern, lut, tone, tone_size, ccm, params.tone_mode, params.tone_white, tone_ratio, bitmap, y_start, y_end);
+                        developRows(src_base.duplicate(), width, out_width, height, pattern, lut, tone, tone_size, ccm, tone_map, bitmap, y_start, y_end);
                     }
                     catch(Throwable e) {
                         synchronized( error ) {
@@ -214,9 +201,23 @@ public class MaxResJpeg {
     }
 
     private static void developRows(ShortBuffer src, int width, int out_width, int height, int [] pattern, float [][] lut, byte [] tone, int tone_size, float [] ccm,
-                                    int tone_mode, float tone_white, float [] tone_ratio, Bitmap bitmap, int y_start, int y_end) {
-        final float tone_y_max = Math.max(1.0f, tone_white);
-        final float tone_index_scale = tone_ratio != null ? (tone_ratio.length - 1) / tone_y_max : 0.0f;
+                                    MaxResTone.Map tone_map, Bitmap bitmap, int y_start, int y_end) {
+        // for interpolating the tone map's gain across the row
+        final int [] gain_x0 = tone_map != null ? new int[width] : null;
+        final float [] gain_fx = tone_map != null ? new float[width] : null;
+        final float [] gain_row = tone_map != null ? new float[width] : null;
+        if( tone_map != null ) {
+            for(int x=0;x<width;x++) {
+                float f = (x + 0.5f) / tone_map.cell - 0.5f;
+                if( f < 0.0f )
+                    f = 0.0f;
+                if( f > tone_map.gw - 1 )
+                    f = tone_map.gw - 1;
+                int x0 = Math.min((int)f, Math.max(0, tone_map.gw - 2));
+                gain_x0[x] = x0;
+                gain_fx[x] = tone_map.gw > 1 ? f - x0 : 0.0f;
+            }
+        }
         final int band_rows = 16;
         final int lut_max = lut[0].length - 1;
         final int [] out = new int[band_rows * width];
@@ -270,6 +271,25 @@ public class MaxResJpeg {
                 int row_pos = (y & 1) * 2;
                 int row_pos_n = ((y + 1) & 1) * 2; // position row of the vertical neighbours
                 int out_base = r * width;
+                if( tone_map != null ) {
+                    float fy = (y + 0.5f) / tone_map.cell - 0.5f;
+                    if( fy < 0.0f )
+                        fy = 0.0f;
+                    if( fy > tone_map.gh - 1 )
+                        fy = tone_map.gh - 1;
+                    int y0 = Math.min((int)fy, Math.max(0, tone_map.gh - 2));
+                    int y1 = Math.min(y0 + 1, tone_map.gh - 1);
+                    float wy = tone_map.gh > 1 ? fy - y0 : 0.0f;
+                    int row0 = y0 * tone_map.gw, row1 = y1 * tone_map.gw;
+                    for(int x=0;x<width;x++) {
+                        int x0 = gain_x0[x];
+                        int x1 = Math.min(x0 + 1, tone_map.gw - 1);
+                        float wx = gain_fx[x];
+                        float top = tone_map.gain[row0 + x0] + (tone_map.gain[row0 + x1] - tone_map.gain[row0 + x0]) * wx;
+                        float bottom = tone_map.gain[row1 + x0] + (tone_map.gain[row1 + x1] - tone_map.gain[row1 + x0]) * wx;
+                        gain_row[x] = top + (bottom - top) * wy;
+                    }
+                }
                 for(int x=0;x<width;x++) {
                     // reflect at the left/right edges (reflecting by one keeps the Bayer colour of neighbours consistent)
                     int xm = x > 0 ? x - 1 : 1;
@@ -321,13 +341,11 @@ public class MaxResJpeg {
                     float lr = m0 * rr + m1 * gg + m2 * bb;
                     float lg = m3 * rr + m4 * gg + m5 * bb;
                     float lb = m6 * rr + m7 * gg + m8 * bb;
-                    if( tone_ratio != null ) {
-                        float luminance = 0.2126f * lr + 0.7152f * lg + 0.0722f * lb;
-                        int ti = (int)(luminance * tone_index_scale);
-                        float k = tone_ratio[ti < 0 ? 0 : (ti >= tone_ratio.length ? tone_ratio.length - 1 : ti)];
-                        lr *= k;
-                        lg *= k;
-                        lb *= k;
+                    if( tone_map != null ) {
+                        float gain = gain_row[x];
+                        lr = MaxResTone.shoulder(lr * gain);
+                        lg = MaxResTone.shoulder(lg * gain);
+                        lb = MaxResTone.shoulder(lb * gain);
                     }
                     int ir = (int)(lr * tone_scale + 0.5f);
                     int ig = (int)(lg * tone_scale + 0.5f);
