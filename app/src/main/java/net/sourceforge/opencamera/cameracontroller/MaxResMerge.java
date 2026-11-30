@@ -70,8 +70,8 @@ public class MaxResMerge {
             this.inv_scale = 1.0f / scale;
             int [] pattern = MaxResJpeg.bayerPattern(cfa);
             for(int pos=0;pos<4;pos++) {
-                black[pos] = job.black_level[pos];
-                range[pos] = Math.max(1.0f, job.white_level - job.black_level[pos]);
+                black[pos] = job.blackLevel(pos);
+                range[pos] = Math.max(1.0f, job.white_level - black[pos]);
                 int colour = pattern != null ? pattern[pos] : 1;
                 if( job.noise_profile != null && job.noise_profile.length >= 6 ) {
                     noise_s[pos] = (float)job.noise_profile[colour * 2];

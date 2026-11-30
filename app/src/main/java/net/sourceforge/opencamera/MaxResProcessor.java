@@ -124,6 +124,7 @@ class MaxResProcessor {
             final MaxResJob dng_job = ref_job.copy();
             for(int i=0;i<4;i++)
                 dng_job.black_level[i] = 0;
+            dng_job.black_level_dyn = null;
             dng_job.white_level = 65535;
             dng_job.noise_profile = null; // no longer applies
             if( merged.unit != 65535 )
@@ -163,7 +164,7 @@ class MaxResProcessor {
                 params.cfa = job.cfa;
                 params.white_level = job.white_level;
                 for(int i=0;i<4;i++)
-                    params.black_level[i] = job.black_level[i];
+                    params.black_level[i] = job.blackLevel(i);
                 params.wb_gains = job.wb_gains;
                 params.ccm = job.ccm;
                 params.jpeg_quality = job.jpeg_quality;

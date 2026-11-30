@@ -76,7 +76,7 @@ public class MaxResDng {
         ifd.add(bytes(50710, 0, 1, 2)); // CFAPlaneColor
         ifd.add(shorts(50711, 1)); // CFALayout: rectangular
         ifd.add(shorts(50713, 2, 2)); // BlackLevelRepeatDim
-        ifd.add(shorts(50714, job.black_level[0], job.black_level[1], job.black_level[2], job.black_level[3]));
+        ifd.add(rationals(50714, false, toRationals(new double[]{job.blackLevel(0), job.blackLevel(1), job.blackLevel(2), job.blackLevel(3)})));
         ifd.add(longs(50717, job.white_level));
         ifd.add(longs(50719, 0, 0)); // DefaultCropOrigin
         ifd.add(longs(50720, width, height)); // DefaultCropSize

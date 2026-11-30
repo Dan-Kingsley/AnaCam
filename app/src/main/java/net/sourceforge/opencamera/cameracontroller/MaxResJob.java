@@ -37,6 +37,15 @@ public class MaxResJob {
 
     // sensor
     public int [] black_level = new int[]{0, 0, 0, 0}; // raster order of the 2x2 cell
+    /** The black level of this frame (SENSOR_DYNAMIC_BLACK_LEVEL, which varies with gain and temperature), if the camera reported it. */
+    public float [] black_level_dyn;
+
+    /** The black level to use for the given position in the 2x2 cell (raster order). */
+    public float blackLevel(int pos) {
+        if( black_level_dyn != null && black_level_dyn.length >= 4 && black_level_dyn[pos] > 0.0f )
+            return black_level_dyn[pos];
+        return black_level[pos];
+    }
     public int white_level = 1023;
 
     // for developing the JPEG
@@ -132,6 +141,9 @@ public class MaxResJob {
                 }
             }
         }
+        float [] dyn = result.get(CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL);
+        if( dyn != null && dyn.length >= 4 )
+            job.black_level_dyn = new float[]{dyn[0], dyn[1], dyn[2], dyn[3]};
         RggbChannelVector gains = result.get(CaptureResult.COLOR_CORRECTION_GAINS);
         if( gains != null )
             job.wb_gains = new float[]{gains.getRed(), gains.getGreenEven(), gains.getGreenOdd(), gains.getBlue()};
@@ -233,6 +245,8 @@ public class MaxResJob {
         o.put("cfa", cfa);
         o.put("remosaic_mode", remosaic_mode);
         o.put("black_level", ints(black_level));
+        if( black_level_dyn != null )
+            o.put("black_level_dyn", floats(black_level_dyn));
         o.put("white_level", white_level);
         o.put("wb_gains", floats(wb_gains));
         o.put("ccm", floats(ccm));
@@ -287,6 +301,8 @@ public class MaxResJob {
         job.cfa = o.getInt("cfa");
         job.remosaic_mode = o.getInt("remosaic_mode");
         job.black_level = readInts(o.getJSONArray("black_level"));
+        if( o.has("black_level_dyn") )
+            job.black_level_dyn = readFloats(o.getJSONArray("black_level_dyn"));
         job.white_level = o.getInt("white_level");
         job.wb_gains = readFloats(o.getJSONArray("wb_gains"));
         job.ccm = readFloats(o.getJSONArray("ccm"));
