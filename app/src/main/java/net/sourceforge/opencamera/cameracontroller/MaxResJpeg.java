@@ -65,6 +65,7 @@ public class MaxResJpeg {
         /** 0 for none (values above 1.0 are clipped), TONE_HDR to compress a wide dynamic range (merged HDR frames), or
          *  TONE_DRO to lift the shadows of a single frame. */
         public int tone_mode = TONE_AUTO;
+        public float sharpen = 1.4f; // unsharp mask amount applied with the noise reduction
         public float denoise = 1.0f; // strength of the shadow-weighted noise reduction; 0 disables
         public float tone_white = 1.0f; // for TONE_HDR: the largest radiance (relative to the reference frame's white) that can occur
         public net.sourceforge.opencamera.looks.Look look; // look to apply, or null
@@ -102,7 +103,7 @@ public class MaxResJpeg {
             if( colour == COLOUR_R )
                 gain = params.wb_gains[0];
             else if( colour == COLOUR_B )
-                gain = params.wb_gains[3];
+                gain = params.wb_gains[3] * 1.03f; // slight warm bias, closer to the camera app's rendering
             else // the two green gains are normally equal
                 gain = 0.5f * (params.wb_gains[1] + params.wb_gains[2]);
             for(int v=0;v<lut_len;v++) {
@@ -110,13 +111,18 @@ public class MaxResJpeg {
                 lut[pos][v] = f < 0.0f ? 0.0f : f;
             }
         }
+        final MaxResTone.Settings tone_settings = params.tone_mode == TONE_NONE ? null :
+                (params.tone_mode == TONE_HDR ? MaxResTone.HDR : (params.tone_mode == TONE_DRO ? MaxResTone.DRO : MaxResTone.STANDARD));
         // output tone curve: linear [0,1] -> 8 bit sRGB
         final int tone_size = 4096;
         final byte [] tone = new byte[tone_size + 1];
         for(int i=0;i<=tone_size;i++) {
             double l = i / (double)tone_size;
             double s = l <= 0.0031308 ? 12.92 * l : 1.055 * Math.pow(l, 1.0 / 2.4) - 0.055;
-            tone[i] = (byte)Math.round(Math.min(1.0, Math.max(0.0, s)) * 255.0);
+            double v = Math.min(1.0, Math.max(0.0, s));
+            if( tone_settings != null )
+                v = MaxResTone.finish((float)v, tone_settings);
+            tone[i] = (byte)Math.round(v * 255.0);
         }
 
         final int out_width = outputWidth(width, params.desqueeze);
@@ -128,8 +134,7 @@ public class MaxResJpeg {
             tone_map = null;
         }
         else {
-            MaxResTone.Settings settings = params.tone_mode == TONE_HDR ? MaxResTone.HDR : (params.tone_mode == TONE_DRO ? MaxResTone.DRO : MaxResTone.STANDARD);
-            tone_map = MaxResTone.build(src_base, width, height, pattern, lut, ccm, settings);
+            tone_map = MaxResTone.build(src_base, width, height, pattern, lut, ccm, tone_settings);
         }
         final int n_threads = Math.max(1, Math.min(Runtime.getRuntime().availableProcessors(), 8));
         Thread [] threads = new Thread[n_threads];
@@ -173,8 +178,8 @@ public class MaxResJpeg {
         if( MyDebug.LOG )
             Log.d(TAG, "time to demosaic: " + (System.currentTimeMillis() - start_time));
 
-        if( params.denoise > 0.0f ) {
-            MaxResDenoise.apply(bitmap, params.denoise);
+        if( params.denoise > 0.0f || params.sharpen > 0.0f ) {
+            MaxResDenoise.apply(bitmap, params.denoise, params.sharpen);
             if( MyDebug.LOG )
                 Log.d(TAG, "time after denoise: " + (System.currentTimeMillis() - start_time));
         }
@@ -332,7 +337,15 @@ public class MaxResJpeg {
                             int d0 = row_m[xm] & 0xFFFF, d1 = row_m[xp] & 0xFFFF, d2 = row_p[xm] & 0xFFFF, d3 = row_p[xp] & 0xFFFF;
                             float diag = 0.25f * (ld[d0 > lut_max ? lut_max : d0] + ld[d1 > lut_max ? lut_max : d1]
                                     + ld[d2 > lut_max ? lut_max : d2] + ld[d3 > lut_max ? lut_max : d3]);
-                            gg = 0.5f * (horiz + vert);
+                            {
+                                // edge directed: favour the direction with the smaller gradient (reduces zipper artefacts)
+                                float h1 = lh[hl > lut_max ? lut_max : hl], h2 = lh[hr > lut_max ? lut_max : hr];
+                                float v1 = lv[vu > lut_max ? lut_max : vu], v2 = lv[vd > lut_max ? lut_max : vd];
+                                float eps = 0.004f + 0.05f * (horiz + vert);
+                                float wh = 1.0f / (eps + Math.abs(h1 - h2));
+                                float wv = 1.0f / (eps + Math.abs(v1 - v2));
+                                gg = (horiz * wh + vert * wv) / (wh + wv);
+                            }
                             if( kind[pos] == 2 ) {
                                 rr = centre;
                                 bb = diag;

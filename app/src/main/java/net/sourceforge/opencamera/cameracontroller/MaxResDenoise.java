@@ -11,15 +11,15 @@ public class MaxResDenoise {
     private static final int SIGMA_LEVELS = 16;
 
     /** @param strength 0 disables; 1 is the default strength. */
-    public static void apply(final Bitmap bitmap, final float strength) {
-        if( strength <= 0.0f )
+    public static void apply(final Bitmap bitmap, final float strength, final float sharpen) {
+        if( strength <= 0.0f && sharpen <= 0.0f )
             return;
         final int width = bitmap.getWidth(), height = bitmap.getHeight();
         // range weights: [sigma level][|luma difference|]
         final float [][] range = new float[SIGMA_LEVELS][256];
         for(int s=0;s<SIGMA_LEVELS;s++) {
             float dark = 1.0f - s / (float)(SIGMA_LEVELS - 1); // 1 = darkest
-            float sigma = (4.0f + 16.0f * dark) * strength;
+            float sigma = Math.max(0.01f, (4.0f + 16.0f * dark) * strength);
             for(int d=0;d<256;d++)
                 range[s][d] = (float)Math.exp(-0.5 * (d / sigma) * (d / sigma));
         }
@@ -44,7 +44,7 @@ public class MaxResDenoise {
                             }
                             if( chunk >= n_chunks )
                                 break;
-                            processChunk(bitmap, width, height, chunk * CHUNK, Math.min(height, (chunk + 1) * CHUNK), range, spatial);
+                            processChunk(bitmap, width, height, chunk * CHUNK, Math.min(height, (chunk + 1) * CHUNK), range, spatial, sharpen);
                         }
                     }
                     catch(Throwable e) {
@@ -71,7 +71,7 @@ public class MaxResDenoise {
         }
     }
 
-    private static void processChunk(Bitmap bitmap, int width, int height, int y0, int y1, float [][] range, float [] spatial) {
+    private static void processChunk(Bitmap bitmap, int width, int height, int y0, int y1, float [][] range, float [] spatial, float sharpen) {
         int b0 = Math.max(0, y0 - HALO), b1 = Math.min(height, y1 + HALO);
         int rows = b1 - b0;
         int [] px = new int[rows * width];
@@ -128,6 +128,24 @@ public class MaxResDenoise {
         for(int pass=0;pass<2;pass++) {
             boxBlur(cr, width, rows, 2);
             boxBlur(cb, width, rows, 2);
+        }
+        if( sharpen > 0.0f ) {
+            // unsharp mask on the (already denoised) luma
+            float [] bl = yl.clone();
+            boxBlur(bl, width, rows, 1);
+            boxBlur(bl, width, rows, 1);
+            for(int i=0;i<yl.length;i++) {
+                float d = yl[i] - bl[i];
+                float ad = d < 0 ? -d : d;
+                // core out tiny differences (residual noise), and limit overshoot
+                float k = ad < 1.5f ? ad / 1.5f : 1.0f;
+                d *= k;
+                if( d > 40.0f )
+                    d = 40.0f;
+                else if( d < -40.0f )
+                    d = -40.0f;
+                yl[i] += sharpen * d;
+            }
         }
         int [] out = new int[(y1 - y0) * width];
         for(int y=y0;y<y1;y++) {

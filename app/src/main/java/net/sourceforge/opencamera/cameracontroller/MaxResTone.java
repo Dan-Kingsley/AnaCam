@@ -14,27 +14,33 @@ import java.nio.ShortBuffer;
 class MaxResTone {
     /** How strongly to lift shadows, etc. */
     static class Settings {
-        final float strength; // 0 = global exposure only; 1 = fully flatten the base layer
+        final float strength_shadow; // 0 = shadows get no extra lift beyond the global exposure; 1 = fully flatten dark regions
+        final float strength_highlight; // likewise for holding back bright regions
         final float target; // the brightness (linear) the scene's average is brought to
         final float exposure_max; // the most the scene may be brightened overall
         final float gain_local_max; // the most the local gain map may brighten a region
         final float gain_total_max; // the most any region may be brightened in total (limits noise amplification)
+        final float contrast; // 0..1: strength of the S-curve applied to the final (sRGB) values
+        final float black; // sRGB value (0..1) that is clipped to black, to keep the shadows deep
 
-        Settings(float strength, float target, float exposure_max, float gain_local_max, float gain_total_max) {
-            this.strength = strength;
+        Settings(float strength_shadow, float strength_highlight, float target, float exposure_max, float gain_local_max, float gain_total_max, float contrast, float black) {
+            this.strength_shadow = strength_shadow;
+            this.strength_highlight = strength_highlight;
             this.target = target;
             this.exposure_max = exposure_max;
             this.gain_local_max = gain_local_max;
             this.gain_total_max = gain_total_max;
+            this.contrast = contrast;
+            this.black = black;
         }
     }
 
-    static final Settings STANDARD = new Settings(0.5f, 0.24f, 6.0f, 5.0f, 10.0f);
-    static final Settings DRO = new Settings(0.65f, 0.24f, 6.0f, 6.0f, 10.0f);
-    static final Settings HDR = new Settings(0.7f, 0.24f, 6.0f, 6.0f, 12.0f);
+    static final Settings STANDARD = new Settings(0.2f, 0.4f, 0.2f, 6.0f, 4.0f, 8.0f, 0.85f, 0.03f);
+    static final Settings DRO = new Settings(0.3f, 0.5f, 0.2f, 6.0f, 4.0f, 8.0f, 0.8f, 0.03f);
+    static final Settings HDR = new Settings(0.4f, 0.6f, 0.2f, 6.0f, 5.0f, 10.0f, 0.7f, 0.03f);
 
     private static final float EXPOSURE_MIN = 0.8f;
-    private static final float KNEE = 0.6f;
+    private static final float KNEE = 0.3f;
     private static final float SHOULDER_MAX = 8.0f; // values above this (after gain) all map to white
     private static final int SHOULDER_SIZE = 4096;
     private static final float [] shoulder = new float[SHOULDER_SIZE + 1];
@@ -134,11 +140,20 @@ class MaxResTone {
         map.gain = new float[gw * gh];
         for(int i=0;i<blurred.length;i++) {
             float base = (float)Math.exp(blurred[i]);
-            float local = (float)Math.pow(base / key, -settings.strength);
+            float ratio = base / key;
+            float local = (float)Math.pow(ratio, ratio < 1.0f ? -settings.strength_shadow : -settings.strength_highlight);
             local = Math.min(settings.gain_local_max, Math.max(0.1f, local));
             map.gain[i] = Math.min(settings.gain_total_max, exposure * local);
         }
         return map;
+    }
+
+    /** Applies the S-curve and black point to an sRGB value in [0,1]. */
+    static float finish(float z, Settings settings) {
+        float smooth = z * z * (3.0f - 2.0f * z);
+        z += settings.contrast * (smooth - z);
+        z = (z - settings.black) / (1.0f - settings.black);
+        return z < 0.0f ? 0.0f : (z > 1.0f ? 1.0f : z);
     }
 
     private static float sample(ShortBuffer src, int width, int y, int x, int pos, float [][] lut, int lut_max) {
