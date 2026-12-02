@@ -37,9 +37,11 @@ class MaxResTone {
 
     static final Settings STANDARD = new Settings(0.2f, 0.4f, 0.2f, 6.0f, 4.0f, 8.0f, 0.85f, 0.03f);
     static final Settings DRO = new Settings(0.25f, 0.5f, 0.2f, 6.0f, 4.0f, 8.0f, 0.85f, 0.03f);
-    static final Settings HDR = new Settings(0.2f, 0.5f, 0.2f, 6.0f, 4.0f, 10.0f, 0.85f, 0.03f);
+    static final Settings HDR = new Settings(0.2f, 0.4f, 0.2f, 6.0f, 4.0f, 10.0f, 0.85f, 0.03f);
 
     private static final float EXPOSURE_MIN = 0.8f;
+    private static final float DIM_KEY = 0.06f;
+    private static final float WHITE = 0.96f; // brightest output value, as the camera app rarely produces pure white
     private static final float KNEE = 0.3f;
     private static final float SHOULDER_MAX = 8.0f; // values above this (after gain) all map to white
     private static final int SHOULDER_SIZE = 4096;
@@ -134,7 +136,11 @@ class MaxResTone {
             }
         }
         float key = key_count > 0 ? (float)Math.exp(key_sum / key_count) : 0.18f;
-        float exposure = Math.min(settings.exposure_max, Math.max(EXPOSURE_MIN, settings.target / key));
+        // dim scenes are brightened less, so they keep their mood (like the camera app) and don't amplify so much noise
+        float target = settings.target;
+        if( key < DIM_KEY )
+            target *= (float)Math.pow(key / DIM_KEY, 0.3);
+        float exposure = Math.min(settings.exposure_max, Math.max(EXPOSURE_MIN, target / key));
         // the "base" brightness: a heavily blurred version, so the gain varies slowly
         float [] blurred = blur(log_y, gw, gh, Math.max(1.0f, gw / 40.0f));
         map.gain = new float[gw * gh];
@@ -153,7 +159,8 @@ class MaxResTone {
         float smooth = z * z * (3.0f - 2.0f * z);
         z += settings.contrast * (smooth - z);
         z = (z - settings.black) / (1.0f - settings.black);
-        return z < 0.0f ? 0.0f : (z > 1.0f ? 1.0f : z);
+        z = z < 0.0f ? 0.0f : (z > 1.0f ? 1.0f : z);
+        return z * WHITE;
     }
 
     private static float sample(ShortBuffer src, int width, int y, int x, int pos, float [][] lut, int lut_max) {
