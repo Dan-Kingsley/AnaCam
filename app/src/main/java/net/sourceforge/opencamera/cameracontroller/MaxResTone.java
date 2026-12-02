@@ -36,8 +36,8 @@ class MaxResTone {
     }
 
     static final Settings STANDARD = new Settings(0.2f, 0.4f, 0.2f, 6.0f, 4.0f, 8.0f, 0.85f, 0.03f);
-    static final Settings DRO = new Settings(0.3f, 0.5f, 0.2f, 6.0f, 4.0f, 8.0f, 0.8f, 0.03f);
-    static final Settings HDR = new Settings(0.4f, 0.6f, 0.2f, 6.0f, 5.0f, 10.0f, 0.7f, 0.03f);
+    static final Settings DRO = new Settings(0.25f, 0.5f, 0.2f, 6.0f, 4.0f, 8.0f, 0.85f, 0.03f);
+    static final Settings HDR = new Settings(0.2f, 0.5f, 0.2f, 6.0f, 4.0f, 10.0f, 0.85f, 0.03f);
 
     private static final float EXPOSURE_MIN = 0.8f;
     private static final float KNEE = 0.3f;

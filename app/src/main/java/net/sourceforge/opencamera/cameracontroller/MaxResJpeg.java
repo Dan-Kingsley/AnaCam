@@ -103,7 +103,7 @@ public class MaxResJpeg {
             if( colour == COLOUR_R )
                 gain = params.wb_gains[0];
             else if( colour == COLOUR_B )
-                gain = params.wb_gains[3] * 1.03f; // slight warm bias, closer to the camera app's rendering
+                gain = params.wb_gains[3] * 1.10f; // slight warm bias, closer to the camera app's rendering
             else // the two green gains are normally equal
                 gain = 0.5f * (params.wb_gains[1] + params.wb_gains[2]);
             for(int v=0;v<lut_len;v++) {
