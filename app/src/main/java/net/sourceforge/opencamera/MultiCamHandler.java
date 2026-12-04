@@ -97,9 +97,9 @@ public class MultiCamHandler {
         if (!sharedPreferences.contains(PreferenceKeys.MultiCamModePreferenceKey)) {
             // Migration: convert old boolean to new mode
             boolean oldEnabled = sharedPreferences.getBoolean(PreferenceKeys.MultiCamButtonPreferenceKey, true);
-            return oldEnabled ? "menu" : "off";
+            return oldEnabled ? "individual" : "off";
         }
-        return sharedPreferences.getString(PreferenceKeys.MultiCamModePreferenceKey, "menu");
+        return sharedPreferences.getString(PreferenceKeys.MultiCamModePreferenceKey, "individual");
     }
 
     /** Whether the individual camera icons mode is active (not off, not menu, but individual).

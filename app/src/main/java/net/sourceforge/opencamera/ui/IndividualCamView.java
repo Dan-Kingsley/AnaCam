@@ -50,14 +50,14 @@ public class IndividualCamView {
         containerRow.removeAllViews();
 
         List<LensInfo> allLenses = cameraManager.getAvailableLenses(activity, currentLogicalCameraId, physicalCameraIds);
-        List<LensInfo> filteredLenses = filterByFavorites(allLenses);
+        List<LensInfo> filteredLenses = filterByFavorites(allLenses, currentLogicalCameraId);
 
         if( filteredLenses.isEmpty() ) {
             // no lenses to show
             return;
         }
 
-        float mainEquivFocal = cameraManager.getMainCameraEquivFocalLength(filteredLenses);
+        float mainEquivFocal = cameraManager.getMainCameraEquivFocalLength(allLenses);
         String displayFormat = getDisplayFormat();
         JSONObject customNames = getCustomNames();
 
@@ -198,11 +198,12 @@ public class IndividualCamView {
         return label.length() > 4 ? label.substring(0, 4) : label;
     }
 
-    /** Filter lenses by favorites. If no favorites are set, returns all lenses. */
-    private List<LensInfo> filterByFavorites(List<LensInfo> allLenses) {
+    /** Filter lenses by favorites. If no favorites are set, uses the default (auto + physical lenses). */
+    private List<LensInfo> filterByFavorites(List<LensInfo> allLenses, int currentLogicalCameraId) {
         Set<String> favorites = getFavorites();
-        if (favorites.isEmpty()) {
-            return allLenses; // no favorites configured, show all
+        if (favorites == null || favorites.isEmpty()) {
+            // never configured (or empty): default to the auto lens plus the physical lenses
+            favorites = CameraControllerManager2.getDefaultFavoriteKeys(allLenses, currentLogicalCameraId);
         }
         List<LensInfo> filtered = new ArrayList<>();
         for (LensInfo lens : allLenses) {
@@ -219,15 +220,11 @@ public class IndividualCamView {
         return prefs.getString(PreferenceKeys.IndividualCamDisplayFormatKey, "multiplier");
     }
 
-    /** Read the favorites set from preferences (stored by MultiSelectListPreference as StringSet). */
+    /** Read the favorites set from preferences (stored by MultiSelectListPreference as StringSet). Returns null if never set. */
     private Set<String> getFavorites() {
-        Set<String> result = new HashSet<>();
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(activity);
         Set<String> savedSet = prefs.getStringSet(PreferenceKeys.IndividualCamFavoritesKey, null);
-        if( savedSet != null ) {
-            result.addAll(savedSet);
-        }
-        return result;
+        return savedSet == null ? null : new HashSet<>(savedSet);
     }
 
     /** Read custom names from preferences (stored as JSON object). */

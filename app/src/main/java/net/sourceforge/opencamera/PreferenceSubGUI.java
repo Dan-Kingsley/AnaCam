@@ -154,7 +154,7 @@ public class PreferenceSubGUI extends PreferenceSubScreen {
         }
 
         // Set initial visibility
-        String currentMode = canShowMultiCam ? sharedPreferences.getString(PreferenceKeys.MultiCamModePreferenceKey, "menu") : "off";
+        String currentMode = canShowMultiCam ? sharedPreferences.getString(PreferenceKeys.MultiCamModePreferenceKey, "individual") : "off";
         boolean showIndividual = currentMode.equals("individual") && canShowMultiCam;
         setIndividualCamPreferencesVisible(pg, displayFormatPref, favoritesPref, customNamesHeaderPref, showIndividual);
         if( showIndividual && cachedLenses != null ) {
@@ -272,7 +272,10 @@ public class PreferenceSubGUI extends PreferenceSubScreen {
             SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(getActivity());
             Set<String> savedJsonSet = prefs.getStringSet(PreferenceKeys.IndividualCamFavoritesKey, null);
             Set<String> savedFavorites = new HashSet<>();
-            if( savedJsonSet != null ) {
+            if( savedJsonSet == null || savedJsonSet.isEmpty() ) {
+                savedFavorites = CameraControllerManager2.getDefaultFavoriteKeys(lenses, 0);
+            }
+            else {
                 Set<String> validKeys = new HashSet<>(values);
                 for (String key : savedJsonSet) {
                     if( validKeys.contains(key) )
@@ -280,12 +283,7 @@ public class PreferenceSubGUI extends PreferenceSubScreen {
                 }
             }
 
-            // Set default: if no saved favorites, select all
-            if( savedFavorites.isEmpty() ) {
-                favoritesPref.setValues(new HashSet<String>());
-            } else {
-                favoritesPref.setValues(savedFavorites);
-            }
+            favoritesPref.setValues(savedFavorites);
 
             if( MyDebug.LOG )
                 Log.d(TAG, "populateFavoritesEntries: found " + lenses.size() + " lenses");

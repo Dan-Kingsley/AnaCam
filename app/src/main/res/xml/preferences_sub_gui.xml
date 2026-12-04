@@ -161,7 +161,7 @@
         android:summary="@string/preference_multi_cam_button_summary"
         android:entries="@array/preference_multi_cam_mode_entries"
         android:entryValues="@array/preference_multi_cam_mode_values"
-        android:defaultValue="menu"
+        android:defaultValue="individual"
         />
 
     <ListPreference

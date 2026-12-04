@@ -283,7 +283,9 @@ public class CameraControllerManager2 extends CameraControllerManager {
                 return null;
             float focalLengthMm = focal_lengths[0];
             float sensorWidthMm = physical_size.getWidth();
-            float equivFocalLengthMm = (float)(focalLengthMm * (36.0 / sensorWidthMm));
+            // 35mm-equivalent uses the diagonal crop factor (full frame diagonal = 43.27mm), not the width ratio
+            double sensorDiagMm = Math.hypot(sensorWidthMm, physical_size.getHeight());
+            float equivFocalLengthMm = (float)(focalLengthMm * (43.2666 / sensorDiagMm));
             return new float[]{focalLengthMm, equivFocalLengthMm};
         }
         catch (Throwable e) {
@@ -424,6 +426,25 @@ public class CameraControllerManager2 extends CameraControllerManager {
         }
 
         return lenses;
+    }
+
+    /** Default favorites: the auto lens ("A") plus the real physical lenses. If the device exposes no
+     *  physical lenses, all lenses are favorites. Other logical cameras (usually duplicates) are excluded.
+     */
+    public static Set<String> getDefaultFavoriteKeys(List<LensInfo> lenses, int currentLogicalCameraId) {
+        Set<String> keys = new java.util.HashSet<>();
+        boolean hasPhysical = false;
+        for (LensInfo lens : lenses) {
+            if (lens.isPhysical) {
+                hasPhysical = true;
+                break;
+            }
+        }
+        for (LensInfo lens : lenses) {
+            if (!hasPhysical || lens.isPhysical || lens.logicalCameraId == currentLogicalCameraId)
+                keys.add(lens.cameraKey);
+        }
+        return keys;
     }
 
     /** Compute the 1x multiplier reference focal length (the "main" camera = widest lens). */
