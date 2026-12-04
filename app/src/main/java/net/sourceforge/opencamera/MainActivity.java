@@ -221,6 +221,10 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
     //public static final boolean lock_to_landscape = true;
     public static final boolean lock_to_landscape = false;
 
+    // whether the camera UI stays fixed in portrait (so the layout never reflows when the device is rotated),
+    // with only the on-screen buttons rotating (via the orientation sensor) to stay upright. Ignored if lock_to_landscape.
+    public static final boolean lock_ui_to_portrait = true;
+
     // handling for lock_to_landscape==false:
 
     public enum SystemOrientation {
@@ -442,7 +446,7 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
         // initialise state of on-screen icons
         mainUI.getOnScreenIcons().updateOnScreenIcons();
 
-        if( MainActivity.lock_to_landscape ) {
+        if( MainActivity.lock_to_landscape || MainActivity.lock_ui_to_portrait ) {
             // listen for orientation event change (only required if lock_to_landscape==true
             // (MainUI.onOrientationChanged() does nothing if lock_to_landscape==false)
             orientationEventListener = new OrientationEventListener(this) {
@@ -4011,8 +4015,8 @@ public class MainActivity extends AppCompatActivity implements PreferenceFragmen
             //setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE); // testing for devices with unusual sensor orientation (e.g., Nexus 5X)
         }
         else {
-            // allow orientation to change for camera, even if user has locked orientation
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR);
+            // allow orientation to change for camera, even if user has locked orientation (unless the UI is fixed in portrait)
+            setRequestedOrientation(lock_ui_to_portrait ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_SENSOR);
         }
         if( preview != null ) {
             // also need to call preview.setCameraDisplayOrientation, as this handles if the user switched from portrait to reverse landscape whilst in settings/etc

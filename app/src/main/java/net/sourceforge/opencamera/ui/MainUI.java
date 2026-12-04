@@ -170,7 +170,7 @@ public class MainUI {
         if( !view_rotate_animation ) {
             view.setRotation(ui_rotation);
         }
-        if( !MainActivity.lock_to_landscape ) {
+        if( !MainActivity.lock_to_landscape && !MainActivity.lock_ui_to_portrait ) {
             float start_rotation = view_rotate_animation_start + ui_rotation;
             if( start_rotation >= 360.0f )
                 start_rotation -= 360.0f;
@@ -273,6 +273,9 @@ public class MainUI {
         }
         final int ui_rotation = (360 - relative_orientation) % 360;
         main_activity.getPreview().setUIRotation(ui_rotation);
+        // Rotation for the on-screen buttons only. When the UI is fixed in portrait, the layout never changes and the
+        // buttons just turn (about their centres) to stay upright; everything else (preview text, popups) stays as is.
+        final int button_rotation = ( !MainActivity.lock_to_landscape && MainActivity.lock_ui_to_portrait ) ? (360 - current_orientation) % 360 : ui_rotation;
         // naming convention for variables is for system_orientation==LANDSCAPE, right-handed UI
         int align_left = system_orientation_portrait ? RelativeLayout.ALIGN_TOP : RelativeLayout.ALIGN_LEFT;
         int align_right = system_orientation_portrait ? RelativeLayout.ALIGN_BOTTOM : RelativeLayout.ALIGN_RIGHT;
@@ -478,7 +481,7 @@ public class MainUI {
             layoutParams.addRule(iconpanel_left_of, 0);
             layoutParams.addRule(iconpanel_right_of, 0);
             view.setLayoutParams(layoutParams);
-            setViewRotation(view, ui_rotation);
+            setViewRotation(view, button_rotation);
             View previous_view = view;
 
             List<View> buttons_permanent = new ArrayList<>();
@@ -496,7 +499,7 @@ public class MainUI {
                 layoutParams.addRule(right_of, 0);
                 setMarginsForSystemUI(layoutParams, 0, gallery_top_gap, shutter_edge_margin + (shutter_size_px - view.getLayoutParams().width) / 2, 0);
                 view.setLayoutParams(layoutParams);
-                setViewRotation(view, ui_rotation);
+                setViewRotation(view, button_rotation);
             }
             else {
                 buttons_permanent.add(main_activity.findViewById(R.id.gallery));
@@ -528,7 +531,7 @@ public class MainUI {
                 layoutParams.addRule(iconpanel_left_of, previous_view.getId());
                 layoutParams.addRule(iconpanel_right_of, 0);
                 this_view.setLayoutParams(layoutParams);
-                setViewRotation(this_view, ui_rotation);
+                setViewRotation(this_view, button_rotation);
                 previous_view = this_view;
             }
 
@@ -650,7 +653,7 @@ public class MainUI {
             layoutParams.addRule(center_horizontal, 0);
             setMarginsForSystemUI(layoutParams, 0, 0, shutter_edge_margin, 0);
             view.setLayoutParams(layoutParams);
-            setViewRotation(view, ui_rotation);
+            setViewRotation(view, button_rotation);
 
             view = main_activity.findViewById(R.id.switch_camera);
             layoutParams = (RelativeLayout.LayoutParams)view.getLayoutParams();
@@ -664,7 +667,7 @@ public class MainUI {
             layoutParams.addRule(ui_independent_right_of, 0);
             setMarginsForSystemUI(layoutParams, 0, 0, shutter_edge_margin + (shutter_size_px - (int) (60 * scale + 0.5f)) / 2, 0);
             view.setLayoutParams(layoutParams);
-            setViewRotation(view, ui_rotation);
+            setViewRotation(view, button_rotation);
 
             view = main_activity.findViewById(R.id.switch_multi_camera);
             layoutParams = (RelativeLayout.LayoutParams)view.getLayoutParams();
@@ -681,7 +684,7 @@ public class MainUI {
                 setMarginsForSystemUI(layoutParams, 0, 0, margin, 0);
             }
             view.setLayoutParams(layoutParams);
-            setViewRotation(view, ui_rotation);
+            setViewRotation(view, button_rotation);
 
             view = main_activity.findViewById(R.id.individual_cam_container);
             layoutParams = (RelativeLayout.LayoutParams)view.getLayoutParams();
@@ -720,7 +723,7 @@ public class MainUI {
             layoutParams.addRule(ui_independent_right_of, 0);
             setMarginsForSystemUI(layoutParams, 0, 0, shutter_edge_margin + (shutter_size_px - (int) (70 * scale + 0.5f)) / 2, 0);
             view.setLayoutParams(layoutParams);
-            setViewRotation(view, ui_rotation);
+            setViewRotation(view, button_rotation);
 
             view = main_activity.findViewById(R.id.cancel_panorama);
             layoutParams = (RelativeLayout.LayoutParams)view.getLayoutParams();
@@ -734,7 +737,7 @@ public class MainUI {
             layoutParams.addRule(right_of, 0);
             setMarginsForSystemUI(layoutParams, 0, 0, shutter_edge_margin + (shutter_size_px - (int) (70 * scale + 0.5f)) / 2, 0);
             view.setLayoutParams(layoutParams);
-            setViewRotation(view, ui_rotation);
+            setViewRotation(view, button_rotation);
 
             view = main_activity.findViewById(R.id.switch_video);
             layoutParams = (RelativeLayout.LayoutParams)view.getLayoutParams();
@@ -748,7 +751,7 @@ public class MainUI {
             layoutParams.addRule(ui_independent_right_of, 0);
             setMarginsForSystemUI(layoutParams, 0, 0, shutter_edge_margin + (shutter_size_px - (int) (60 * scale + 0.5f)) / 2, 0);
             view.setLayoutParams(layoutParams);
-            setViewRotation(view, ui_rotation);
+            setViewRotation(view, button_rotation);
 
             view = main_activity.findViewById(R.id.take_photo_when_video_recording);
             layoutParams = (RelativeLayout.LayoutParams)view.getLayoutParams();
@@ -762,7 +765,7 @@ public class MainUI {
             layoutParams.addRule(ui_independent_right_of, 0);
             setMarginsForSystemUI(layoutParams, 0, 0, shutter_edge_margin + (shutter_size_px - (int) (70 * scale + 0.5f)) / 2, 0);
             view.setLayoutParams(layoutParams);
-            setViewRotation(view, ui_rotation);
+            setViewRotation(view, button_rotation);
 
             view = main_activity.findViewById(R.id.zoom_seekbar);
             layoutParams = (RelativeLayout.LayoutParams)view.getLayoutParams();
@@ -1245,7 +1248,7 @@ public class MainUI {
 			Log.d(TAG, "orientation: " + orientation);
 			Log.d(TAG, "current_orientation: " + current_orientation);
 		}*/
-        if( !MainActivity.lock_to_landscape )
+        if( !MainActivity.lock_to_landscape && !MainActivity.lock_ui_to_portrait )
             return;
         // if locked to landscape, we need to handle the orientation change ourselves
         if( orientation == OrientationEventListener.ORIENTATION_UNKNOWN )
