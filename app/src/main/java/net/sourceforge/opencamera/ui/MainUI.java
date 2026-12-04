@@ -404,6 +404,21 @@ public class MainUI {
         }
         int gallery_navigation_gap = navigation_gap;
 
+        // Fixed layout metrics (all independent of the navigation bar, so that the shutter button,
+        // its neighbours and the preview never move when the nav bar is shown/hidden or when the
+        // photo mode / aspect ratio changes). Margins are in "landscape" coordinates, like the
+        // rest of this method (so "edge" is the bottom of the screen in portrait).
+        final int shutter_size_px = (int) (100 * scale + 0.5f);
+        // distance of the shutter button from the screen edge: one shutter-height clear of the edge in portrait
+        // (also clears a 3-button navigation bar); smaller in landscape where it's a side margin
+        final int shutter_edge_margin = (int) ((system_orientation_portrait ? 100 : 56) * scale + 0.5f);
+        final int top_bar_button_size = (int) (44 * scale + 0.5f);
+        final int top_bar_top_margin = (int) (12 * scale + 0.5f); // also keeps clear of the privacy dot
+        // extra margin to centre a smaller button on the shutter button's axis
+        final int zoom_edge_margin = system_orientation_portrait ? shutter_edge_margin : shutter_edge_margin + (int) (20 * scale + 0.5f);
+        // top of the preview in portrait: just below the top icon bar. Fixed, whatever the preview aspect ratio.
+        final int preview_top_margin = (system_orientation_portrait && ui_placement == UIPlacement.UIPLACEMENT_TOP) ? top_bar_top_margin + top_bar_button_size + (int) (4 * scale + 0.5f) : 0;
+
         int gallery_top_gap = 0;
         {
             // Leave space for the Android 12+ camera privacy indicator, as gallery icon would
@@ -439,6 +454,18 @@ public class MainUI {
             // reset:
             top_icon = null;
 
+            {
+                // The preview is always pinned to the top (below the icon bar in portrait), horizontally centred, so
+                // switching between photo / video / anamorphic (different aspect ratios) or rotating doesn't make it jump.
+                View preview_view = main_activity.findViewById(R.id.preview);
+                RelativeLayout.LayoutParams preview_lp = (RelativeLayout.LayoutParams)preview_view.getLayoutParams();
+                preview_lp.addRule(RelativeLayout.CENTER_IN_PARENT, 0);
+                preview_lp.addRule(RelativeLayout.CENTER_HORIZONTAL, RelativeLayout.TRUE);
+                preview_lp.addRule(RelativeLayout.ALIGN_PARENT_TOP, RelativeLayout.TRUE);
+                preview_lp.setMargins(0, preview_top_margin, 0, 0);
+                preview_view.setLayoutParams(preview_lp);
+            }
+
             // we use a dummy view, so that the GUI buttons keep their positioning even if the Settings button is hidden (visibility set to View.GONE)
             View view = main_activity.findViewById(R.id.gui_anchor);
             RelativeLayout.LayoutParams layoutParams = (RelativeLayout.LayoutParams)view.getLayoutParams();
@@ -467,7 +494,7 @@ public class MainUI {
                 layoutParams.addRule(below, 0);
                 layoutParams.addRule(left_of, 0);
                 layoutParams.addRule(right_of, 0);
-                setMarginsForSystemUI(layoutParams, 0, gallery_top_gap, gallery_navigation_gap, 0);
+                setMarginsForSystemUI(layoutParams, 0, gallery_top_gap, shutter_edge_margin + (shutter_size_px - view.getLayoutParams().width) / 2, 0);
                 view.setLayoutParams(layoutParams);
                 setViewRotation(view, ui_rotation);
             }
@@ -508,6 +535,8 @@ public class MainUI {
             int button_size = main_activity.getResources().getDimensionPixelSize(R.dimen.onscreen_button_size);
             if( ui_placement == UIPlacement.UIPLACEMENT_TOP ) {
                 // need to dynamically lay out the permanent icons
+                // (smaller than the default size, to keep the top bar unobtrusive)
+                button_size = Math.min(button_size, top_bar_button_size);
 
                 int count = 0;
                 View first_visible_view = null;
@@ -537,18 +566,21 @@ public class MainUI {
 							this_view.setLayoutParams(layoutParams);
 						}
 					}*/
-                    int total_button_size = count*button_size;
+                    // Lay out into a minimum number of fixed-width slots, so icons keep their positions
+                    // (and spacing) when some icons are shown/hidden (e.g., flash in video mode).
+                    final int min_slots = 6;
+                    int slots = Math.max(count, min_slots);
+                    int total_button_size = slots*button_size;
                     int margin = 0;
                     if( total_button_size > display_height ) {
                         if( MyDebug.LOG )
                             Log.d(TAG, "need to reduce button size");
-                        button_size = display_height / count;
+                        button_size = display_height / slots;
                     }
                     else {
                         if( MyDebug.LOG )
                             Log.d(TAG, "need to increase margin");
-                        if( count > 1 )
-                            margin = (display_height - total_button_size) / (count-1);
+                        margin = (display_height - total_button_size) / (slots-1);
                     }
                     if( MyDebug.LOG ) {
                         Log.d(TAG, "button_size: " + button_size);
@@ -576,7 +608,7 @@ public class MainUI {
                             // similarly, as noted above we use a hardcoded dp rather than
                             // WindowInsets.getPrivacyIndicatorBounds(), as we want the icons to stay in the same location even as
                             // the device is rotated
-                            final int privacy_gap_left = (int) (12 * scale + 0.5f); // convert dps to pixels
+                            final int privacy_gap_left = top_bar_top_margin;
                             setMarginsForSystemUI(layoutParams, privacy_gap_left, margin_first, 0, margin_last);
                             layoutParams.width = button_size;
                             layoutParams.height = button_size;
@@ -616,7 +648,7 @@ public class MainUI {
             layoutParams.addRule(align_parent_bottom, 0);
             layoutParams.addRule(center_vertical, RelativeLayout.TRUE);
             layoutParams.addRule(center_horizontal, 0);
-            setMarginsForSystemUI(layoutParams, 0, 0, navigation_gap, 0);
+            setMarginsForSystemUI(layoutParams, 0, 0, shutter_edge_margin, 0);
             view.setLayoutParams(layoutParams);
             setViewRotation(view, ui_rotation);
 
@@ -630,7 +662,7 @@ public class MainUI {
             layoutParams.addRule(ui_independent_below, 0);
             layoutParams.addRule(ui_independent_left_of, 0);
             layoutParams.addRule(ui_independent_right_of, 0);
-            setMarginsForSystemUI(layoutParams, 0, 0, navigation_gap, 0);
+            setMarginsForSystemUI(layoutParams, 0, 0, shutter_edge_margin + (shutter_size_px - (int) (60 * scale + 0.5f)) / 2, 0);
             view.setLayoutParams(layoutParams);
             setViewRotation(view, ui_rotation);
 
@@ -664,7 +696,7 @@ public class MainUI {
             layoutParams.addRule(RelativeLayout.LEFT_OF, 0);
             layoutParams.addRule(RelativeLayout.RIGHT_OF, 0);
             layoutParams.addRule(left_of, R.id.take_photo);
-            setMarginsForSystemUI(layoutParams, 0, 0, navigation_gap, 0);
+            setMarginsForSystemUI(layoutParams, 0, 0, (int) (8 * scale + 0.5f), 0); // fixed gap from the shutter button
             view.setLayoutParams(layoutParams);
             setViewRotation(view, ui_rotation);
 
@@ -686,7 +718,7 @@ public class MainUI {
             layoutParams.addRule(ui_independent_below, 0);
             layoutParams.addRule(ui_independent_left_of, 0);
             layoutParams.addRule(ui_independent_right_of, 0);
-            setMarginsForSystemUI(layoutParams, 0, 0, navigation_gap, 0);
+            setMarginsForSystemUI(layoutParams, 0, 0, shutter_edge_margin + (shutter_size_px - (int) (70 * scale + 0.5f)) / 2, 0);
             view.setLayoutParams(layoutParams);
             setViewRotation(view, ui_rotation);
 
@@ -700,7 +732,7 @@ public class MainUI {
             layoutParams.addRule(below, 0);
             layoutParams.addRule(left_of, 0);
             layoutParams.addRule(right_of, 0);
-            setMarginsForSystemUI(layoutParams, 0, 0, navigation_gap, 0);
+            setMarginsForSystemUI(layoutParams, 0, 0, shutter_edge_margin + (shutter_size_px - (int) (70 * scale + 0.5f)) / 2, 0);
             view.setLayoutParams(layoutParams);
             setViewRotation(view, ui_rotation);
 
@@ -714,7 +746,7 @@ public class MainUI {
             layoutParams.addRule(ui_independent_below, R.id.take_photo);
             layoutParams.addRule(ui_independent_left_of, 0);
             layoutParams.addRule(ui_independent_right_of, 0);
-            setMarginsForSystemUI(layoutParams, 0, 0, navigation_gap, 0);
+            setMarginsForSystemUI(layoutParams, 0, 0, shutter_edge_margin + (shutter_size_px - (int) (60 * scale + 0.5f)) / 2, 0);
             view.setLayoutParams(layoutParams);
             setViewRotation(view, ui_rotation);
 
@@ -728,7 +760,7 @@ public class MainUI {
             layoutParams.addRule(ui_independent_below, R.id.take_photo);
             layoutParams.addRule(ui_independent_left_of, 0);
             layoutParams.addRule(ui_independent_right_of, 0);
-            setMarginsForSystemUI(layoutParams, 0, 0, navigation_gap, 0);
+            setMarginsForSystemUI(layoutParams, 0, 0, shutter_edge_margin + (shutter_size_px - (int) (70 * scale + 0.5f)) / 2, 0);
             view.setLayoutParams(layoutParams);
             setViewRotation(view, ui_rotation);
 
@@ -746,8 +778,7 @@ public class MainUI {
             layoutParams.addRule(left_of, 0);
             layoutParams.addRule(right_of, 0);
             view.setLayoutParams(layoutParams);
-            int margin = (int) (20 * scale + 0.5f); // convert dps to pixels
-            setFixedRotation(main_activity.findViewById(R.id.zoom_seekbar), 0, navigation_gap_reverse_landscape_align_parent_bottom, margin+navigation_gap, navigation_gap_landscape_align_parent_bottom);
+            setFixedRotation(main_activity.findViewById(R.id.zoom_seekbar), 0, navigation_gap_reverse_landscape_align_parent_bottom, zoom_edge_margin, navigation_gap_landscape_align_parent_bottom);
 
             view = main_activity.findViewById(R.id.focus_seekbar);
             layoutParams = (RelativeLayout.LayoutParams)view.getLayoutParams();
